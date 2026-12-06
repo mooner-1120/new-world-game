@@ -363,7 +363,8 @@
     }
     S.levelTime = 0;
     S.clapCd = 0;
-    S.stats = { claps: 0, stonesThrown: 0, noise: 0, spotted: 0, retries: 0, masked: 0 };
+    S.stats = { claps: 0, stonesThrown: 0, noise: 0, spotted: 0, retries: 0, masked: 0, by: {} }; // by: 종류별 소음 (재시도해도 유지)
+    S.spotLog = []; // 들킨 곳 (재시도해도 지우지 않고, 되감긴 것만 흐리게)
     S.msg = '';
     S.msgT = 0;
     S.shake = 0;
@@ -579,7 +580,7 @@
       if (S.maskT > 0) {
         S.stats.masked += radius;
         if (!S.maskFlashed) { S.maskFlashed = true; flash(tr('종소리에 묻혔다 — 이 소리는 들리지 않는다', 'Masked by the bell — nobody heard that')); }
-      } else S.stats.noise += radius;
+      } else { S.stats.noise += radius; const k = opts.sound || 'other'; S.stats.by[k] = (S.stats.by[k] || 0) + radius; }
     }
     if (opts.cue) addCue(x, y, p.color, opts.cue);
     return p;
@@ -1026,7 +1027,8 @@
 
   function retry() {
     const cp = S.checkpoint;
-    const prevStats = { ...S.stats };
+    const prevStats = { ...S.stats, by: { ...S.stats.by } };
+    const prevSpots = S.spotLog || [];
     loadLevel(S.levelIndex);
     if (cp) {
       const p = S.player;
@@ -1039,6 +1041,7 @@
       S.levelTime = cp.time;
       S.runPath = (cp.path || []).slice();
       S.soundLog = (cp.sound || []).slice();
+
       S.checkpoint = cp;
       // 체크포인트 근처 경비원은 순찰 다음 지점에서 시작하도록 밀어낸다
       for (const gd of S.guards) {
@@ -1055,6 +1058,7 @@
     }
     // 발각·소음 기록은 재시작해도 유지된다 (별 평가 공정성)
     S.stats = { ...prevStats, retries: (prevStats.retries || 0) + 1 };
+    S.spotLog = prevSpots.map((e) => ({ ...e, rew: e.rew || !cp || e.t > cp.time })); // 되감긴 구간의 '!'는 흐리게
     S.graceT = 1.5;
     setScreen('play');
     keys.clear();
@@ -1275,7 +1279,7 @@
     gd.seenT = S.time;
     gd.chaseT = S.time; // 가속 타이머는 '비춰진 시각(seenT)'과 따로 둔다
     gd.chaseD = dist(gd.x, gd.y, S.player.x, S.player.y);
-    if (S.soundLog) S.soundLog.push({ x: S.player.x, y: S.player.y, r: 0, k: 'spot', t: S.levelTime }); // 소리 지도의 '!'
+    if (S.spotLog) S.spotLog.push({ x: S.player.x, y: S.player.y, t: S.levelTime }); // 소리 지도의 '!'
     S.stats.spotted++;
     if (S.isTouch && navigator.vibrate) try { navigator.vibrate(120); } catch (e) { /* 무시 */ }
     gd.predicted = false;
@@ -1914,14 +1918,31 @@
         }
         drawRing(r, p.ringWidth, ra);
         if (p.dir != null) {
-          const a0 = ((p.dir % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-          const h = p.hits[Math.round((a0 / (Math.PI * 2)) * n) % n];
-          if (h && r < h.d) {
-            g.strokeStyle = rgba(p.color, Math.min(1, ra * 1.6));
-            g.lineWidth = p.ringWidth + 2;
-            g.beginPath(); g.arc(p.x, p.y, r, p.dir - 0.45, p.dir + 0.45); g.stroke();
+          // 링과 같은 방식으로, 벽에 닿은 부분은 잘라 그린다
+          g.strokeStyle = rgba(p.color, Math.min(1, ra * 1.6));
+          g.lineWidth = p.ringWidth + 2;
+          g.beginPath();
+          const span = Math.ceil((0.45 / (Math.PI * 2)) * n);
+          const c0 = Math.round(((((p.dir % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2)) * n);
+          let on = false;
+          for (let j = -span; j <= span; j++) {
+            const i = (((c0 + j) % n) + n) % n;
+            const ang = (i / n) * Math.PI * 2;
+            if (r < p.hits[i].d) { const x = p.x + Math.cos(ang) * r, y = p.y + Math.sin(ang) * r; if (on) g.lineTo(x, y); else { g.moveTo(x, y); on = true; } } else on = false;
           }
+          g.stroke();
         }
+      }
+      // 발소리 자리에 시선 방향 쐐기 잔상 (0.7초)
+      if (p.dir != null && p.t < 0.7) {
+        const wa = (1 - p.t / 0.7) * 0.7 * contrast();
+        g.fillStyle = rgba(p.color, wa);
+        g.beginPath();
+        g.moveTo(p.x + Math.cos(p.dir) * 16, p.y + Math.sin(p.dir) * 16);
+        g.lineTo(p.x + Math.cos(p.dir + 2.5) * 7, p.y + Math.sin(p.dir + 2.5) * 7);
+        g.lineTo(p.x + Math.cos(p.dir - 2.5) * 7, p.y + Math.sin(p.dir - 2.5) * 7);
+        g.closePath();
+        g.fill();
       }
       if (p.wallAlpha <= 0) continue;
       g.lineWidth = 2;
@@ -2235,7 +2256,14 @@
       g.strokeStyle = rgba(COLORS.stone, 0.06);
       g.beginPath();
       g.arc(p.x, p.y, TUNING.stoneRange, 0, Math.PI * 2);
-      g.stroke();
+      g.stroke();      if (ok) { // 돌 소리가 들리는 범위 (벽이 없을 때)
+        g.setLineDash([2, 8]);
+        g.strokeStyle = rgba(COLORS.stone, 0.18);
+        g.beginPath();
+        g.arc(land.x, land.y, TUNING.stoneR, 0, Math.PI * 2);
+        g.stroke();
+        g.setLineDash([]);
+      }
     }
   }
 
@@ -2631,8 +2659,8 @@
     }
     g.save();
     g.beginPath(); g.rect(0, top - 6, VIEW_W, bottom - top + 12); g.clip();
-    const all = S.soundLog || [];
-    const log = all.filter((e) => e.k !== 'spot');
+    const log = S.soundLog || [];
+    const spots = S.spotLog || [];
     // 소리 원: 묻힌 소리(종) → 들리지 않은 소리 → 들킨 소리 순으로 위에 쌓는다
     const pass = (filter, col, a) => {
       for (const e of log) {
@@ -2660,21 +2688,19 @@
     for (const t of S.treasures) { g.fillStyle = rgba(COLORS.treasure, 0.9); g.fillRect(X(t.x) - 3, Y(t.y) - 3, 6, 6); }
     for (const e of S.exits) { g.strokeStyle = rgba(e.sealed ? COLORS.guard : COLORS.exit, 0.9); g.lineWidth = 1.5; g.strokeRect(X(e.x) - 5, Y(e.y) - 5, 10, 10); }
     for (const e of log) if (e.h && !e.m) text('?', X(e.x), Y(e.y) - 2, 12, COLORS.guard, 'center', 0.95, 'bold');
-    for (const e of all) if (e.k === 'spot') { g.fillStyle = rgba(COLORS.guard, 0.25); g.beginPath(); g.arc(X(e.x), Y(e.y), 9, 0, Math.PI * 2); g.fill(); text('!', X(e.x), Y(e.y), 15, COLORS.guard, 'center', 1, 'bold'); }
+    for (const e of spots) { const a = e.rew ? 0.45 : 1; g.fillStyle = rgba(COLORS.guard, 0.25 * a); g.beginPath(); g.arc(X(e.x), Y(e.y), 9, 0, Math.PI * 2); g.fill(); text('!', X(e.x), Y(e.y), 15, COLORS.guard, 'center', a, 'bold'); }
     g.restore();
     const heard = log.filter((e) => e.h && !e.m).length;
     const loud = log.filter((e) => e.r >= 150 && !e.m).length;
     text(tr(`소리 지도 — ${lvName(S.level)}`, `Sound map — ${lvName(S.level)}`), VIEW_W / 2, HUD_H + 18, 18, [230, 250, 255], 'center', 1, 'bold');
     // 종류별 소음 내역: 무엇을 줄이면 ★을 받는지
-    const sum = {};
-    for (const e of log) if (e.c) sum[e.k] = (sum[e.k] || 0) + e.r;
-    const rewound = Math.round(S.stats.noise - Object.values(sum).reduce((a, b) => a + b, 0));
-    const parts = ['step', 'gravel', 'clap'].filter((k) => sum[k]).map((k) => `${tr({ step: '걸음', gravel: '자갈', clap: '박수' }[k], { step: 'steps', gravel: 'gravel', clap: 'claps' }[k])} ${Math.round(sum[k])}`);
-    if (rewound > 50) parts.push(tr(`되감긴 구간 ${rewound}`, `rewound ${rewound}`));
+    const sum = S.stats.by || {};
+    const NAMES = { step: ['걸음', 'steps'], gravel: ['자갈', 'gravel'], clap: ['박수', 'claps'] };
+    const parts = Object.keys(sum).filter((k) => sum[k] >= 1).sort((a, b) => sum[b] - sum[a]).map((k) => `${tr(...(NAMES[k] || ['기타', 'other']))} ${Math.round(sum[k])}`);
     const over = Math.round(S.stats.noise - S.noisePar);
     const tail = over > 0 ? tr(` → 목표 초과 +${over} (박수 ${Math.ceil(over / TUNING.clapR)}번 분량)`, ` → over by ${over} (≈ ${Math.ceil(over / TUNING.clapR)} clap${Math.ceil(over / TUNING.clapR) > 1 ? 's' : ''})`) : tr(' → 목표 안', ' → within target');
     text(tr(`소음 ${Math.round(S.stats.noise)} / 목표 ${S.noisePar} = `, `Noise ${Math.round(S.stats.noise)} / target ${S.noisePar} = `) + parts.join(' · ') + tail, VIEW_W / 2, VIEW_H - 46, 14, over <= 0 ? COLORS.exit : COLORS.guard, 'center', 0.95, '', VIEW_W - 20);
-    text(tr(`큰 소리 ${loud}번 · 경비원이 들은 소리 ${heard}번 · 들킨 곳 ${all.length - log.length}번`, `Loud sounds ${loud} · heard by guards ${heard} · spotted ${all.length - log.length}`), VIEW_W / 2, VIEW_H - 28, 13, [210, 220, 230], 'center', 0.85);
+    text(tr(`큰 소리 ${loud}번 · 경비원이 들은 소리 ${heard}번 · 들킨 곳 ${spots.length}번${spots.some((e) => e.rew) ? ` (흐린 !: 재시도로 되감긴 구간)` : ''}`, `Loud sounds ${loud} · heard by guards ${heard} · spotted ${spots.length}${spots.some((e) => e.rew) ? ' (faint !: rewound by a retry)' : ''}`), VIEW_W / 2, VIEW_H - 28, 13, [210, 220, 230], 'center', 0.85);
     text(tr(`청록: 들리지 않은 소리 · 붉은 ?: 경비원이 들은 소리 · !: 들킨 곳 · 미색: 종소리에 묻힘    ${S.isTouch ? '탭하여 닫기' : '아무 키나 눌러 닫기'}`, `Cyan: unheard · red ?: heard by a guard · !: spotted · cream: masked by the bell    ${S.isTouch ? 'tap to close' : 'press any key to close'}`), VIEW_W / 2, VIEW_H - 11, 12, [190, 200, 210], 'center', 0.85, '', VIEW_W - 20);
   }
 
