@@ -558,6 +558,7 @@
       fade: opts.fade || 1.6,
       color: COLORS[opts.color || kind] || COLORS.player,
       ringAlpha: opts.ringAlpha ?? 0.8,
+      dir: opts.dir, // 경비원 발소리: 바라보는 쪽 링을 더 밝게
       ringWidth: opts.ringWidth || 1.5,
       wallAlpha: opts.wallAlpha ?? 1,
       reveals: opts.reveals ?? false,
@@ -1455,7 +1456,7 @@
           const gravel = isGravelAt(gd.x, gd.y);
           let r = gd.state === 'chase' ? TUNING.guardStepR * 1.3 : TUNING.guardStepR;
           if (gravel) r *= 1.6;
-          emitPulse(gd.x, gd.y, r, 'guard', { fade: 0.8, ringAlpha: 0.75, ringWidth: 2, wallAlpha: 0.45, cue: 640 });
+          emitPulse(gd.x, gd.y, r, 'guard', { fade: 0.8, ringAlpha: 0.75, ringWidth: 2, wallAlpha: 0.45, cue: 640, dir: gd.blind ? null : gd.dir });
           const v = volFor(gd.x, gd.y);
           if (v > 0) { Sfx.guardStep(v, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), gd.state === 'chase' ? tr('경비원이 달려온다', 'Guard running') : tr('경비원 발소리', 'Guard footsteps'), gd.x, gd.y); }
         }
@@ -1464,7 +1465,7 @@
         gd.idleT -= dt;
         if (gd.idleT <= 0) {
           gd.idleT = 2.2 + Math.random() * 1.8;
-          emitPulse(gd.x, gd.y, 46, 'guard', { fade: 0.7, ringAlpha: 0.65, ringWidth: 2, wallAlpha: 0.35, speed: 150, cue: 500 });
+          emitPulse(gd.x, gd.y, 46, 'guard', { fade: 0.7, ringAlpha: 0.65, ringWidth: 2, wallAlpha: 0.35, speed: 150, cue: 500, dir: gd.blind ? null : gd.dir });
           const v = volFor(gd.x, gd.y);
           if (v > 0) { Sfx.guardStep(v * 0.5, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), tr('경비원이 서 있다', 'Guard standing'), gd.x, gd.y); }
         }
@@ -1566,6 +1567,7 @@
   function updateTips() {
     const p = S.player, tu = S.tutorial, li = S.levelIndex;
     const tile = tileAt(p.x, p.y);
+    if (li === 1 && S.levelTime > 5) showTip('facing', tr('붉은 발소리 고리에서 더 밝은 쪽이 경비원이 바라보는 방향입니다.', 'The brighter side of a red footstep ring is where that guard is facing.'));
     if (li === 0 || (S.daily && S.daily.trial && S.progress.unlocked <= 1)) { // 체험(처음 온 사람)에게도 첫 레벨의 안내를
       if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', S.isTouch ? tr('벽이 보였나요? 왼쪽을 끌어 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Drag on the left to move. Walls you have seen stay faintly remembered.') : tr('벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Move with WASD. Walls you have seen stay faintly remembered.')); }
       if (!tu.clapped && S.levelTime > 2.5) showTip('clap', S.isTouch ? tr('오른쪽 아래 박수 버튼을 눌러 보세요.', 'Press the clap button at the bottom right.') : tr('Space — 어둠 속에서 박수를 쳐 보세요.', 'Space — clap in the dark.'));
@@ -1911,6 +1913,15 @@
           drawRing(r - 14, 1, ra * 0.4); // 이중 링
         }
         drawRing(r, p.ringWidth, ra);
+        if (p.dir != null) {
+          const a0 = ((p.dir % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+          const h = p.hits[Math.round((a0 / (Math.PI * 2)) * n) % n];
+          if (h && r < h.d) {
+            g.strokeStyle = rgba(p.color, Math.min(1, ra * 1.6));
+            g.lineWidth = p.ringWidth + 2;
+            g.beginPath(); g.arc(p.x, p.y, r, p.dir - 0.45, p.dir + 0.45); g.stroke();
+          }
+        }
       }
       if (p.wallAlpha <= 0) continue;
       g.lineWidth = 2;
