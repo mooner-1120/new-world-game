@@ -176,11 +176,46 @@
   function loadProgress() {
     try {
       const p = JSON.parse(localStorage.getItem('echoThief.progress') || '{}');
-      return { unlocked: p.unlocked || 1, stars: p.stars || {}, best: p.best || {}, challengeBest: p.challengeBest ?? null };
+      const out = { v: 2, unlocked: p.unlocked || 1, stars: p.stars || {}, best: p.best || {}, challengeBest: p.challengeBest ?? null };
+      if (!p.v) migrateProgress(out);
+      return out;
     } catch (e) {
-      return { unlocked: 1, stars: {}, best: {} };
+      return { v: 2, unlocked: 1, stars: {}, best: {}, challengeBest: null };
     }
   }
+  // v1 저장은 레벨 순번(0,1,..., 하드는 h0...)을 키로 썼다. v0.7에서 '맹인 파수꾼'이 7번째로 끼어들었으므로
+  // 그 이전 저장(키 '7'이 없고 해금 7 이하)은 v0.6 순서로 해석한다.
+  function migrateProgress(p) {
+    const v6 = ['echo1', 'behind', 'stone', 'gallery', 'belltower', 'cathedral', 'vault'];
+    const v7 = ['echo1', 'behind', 'stone', 'gallery', 'belltower', 'cathedral', 'blind', 'vault'];
+    const keys = Object.keys(p.stars).concat(Object.keys(p.best));
+    const oldOrder = p.unlocked <= 7 && !keys.some((k) => k.replace('h', '') === '7') ? v6 : v7;
+    const conv = (obj) => {
+      const o = {};
+      for (const k of Object.keys(obj)) {
+        const m = /^(h?)(\d+)$/.exec(k);
+        if (m && oldOrder[+m[2]]) o[m[1] + oldOrder[+m[2]]] = obj[k];
+        else o[k] = obj[k];
+      }
+      return o;
+    };
+    p.stars = conv(p.stars);
+    p.best = conv(p.best);
+    // 해금: 새 순서에서 기록이 있는 마지막 레벨 다음까지
+    if (oldOrder === v6) {
+      let u = 1;
+      window.LEVELS.forEach((L, i) => { if (p.stars[L.id] || p.stars['h' + L.id]) u = Math.max(u, i + 2); });
+      const vi = window.LEVELS.findIndex((L) => L.id === 'vault');
+      if (p.unlocked >= 7) u = Math.max(u, vi); // 옛 금고까지 열었던 사람은 새 레벨(맹인 파수꾼)도 바로 열어 준다
+      p.unlocked = Math.min(window.LEVELS.length, Math.max(p.unlocked, u));
+    }
+    p.v = 2;
+    try { localStorage.setItem('echoThief.progress', JSON.stringify(p)); } catch (e) { /* 무시 */ }
+  }
+  function lvKey(i, hard = SETTINGS.hard) { return (hard ? 'h' : '') + (window.LEVELS[i].id || String(i)); }
+  // 도전 「세 번의 박수」 등급: 박수 횟수 상한
+  const CHALLENGE_TIERS = [[9, '금'], [14, '은'], [21, '동']];
+  function challengeTier(used) { const t = CHALLENGE_TIERS.find(([n]) => used <= n); return t ? t[1] : null; }
   function saveProgress() {
     try { localStorage.setItem('echoThief.progress', JSON.stringify(S.progress)); } catch (e) { /* 무시 */ }
   }
@@ -1042,7 +1077,7 @@
     const p = S.player;
     gd.clapT -= S.lastDt;
     if (gd.clapT <= 0) {
-      gd.clapT = gd.state === 'chase' ? 1.3 : 3.2;
+      gd.clapT = gd.state === 'chase' ? 1.3 : SETTINGS.hard ? 2.4 : 3.2;
       emitPulse(gd.x, gd.y, TUNING.blindR, 'guard', { fade: 1.8, ringAlpha: 0.95, ringWidth: 3, wallAlpha: 0.8, remember: true, reveals: true, cue: 1200 });
       gd.echo = { t0: S.time, prevR: 0 };
       const v = volFor(gd.x, gd.y);
@@ -1079,7 +1114,21 @@
       const near = d < TUNING.nearSense && (p.moving && !p.sneaking);
       const hiddenOk = !p.hidden || (Math.floor(gd.x / TILE) === Math.floor(p.x / TILE) && Math.floor(gd.y / TILE) === Math.floor(p.y / TILE));
       const sees = !gd.blind && (inCone || near) && hiddenOk && lineOfSight(gd.x, gd.y, p.x, p.y);
-      if (gd.blind) updateBlindEcho(gd, d);
+      if (gd.blind) {
+        updateBlindEcho(gd, d);
+        // 몸이 닿으면 멈춰 있어도 안다
+        if (gd.state !== 'chase' && d < TUNING.catchDist + PLAYER_R + 8) {
+          gd.lastKnown = { x: p.x, y: p.y };
+          gd.lastVel = { x: p.vx, y: p.vy };
+          gd.heardKind = 'touch';
+          gd.heardT = S.time;
+          gd.suspicion = 1;
+          enterChase(gd);
+          gd.lostT = 0;
+          guardRouteTo(gd, p.x, p.y);
+          showTip('blindtouch', '파수꾼은 부딪힌 것을 느낀다. 멈춰 서되, 그의 길목에서는 비켜서라.');
+        }
+      }
       if (sees && gd.suspicion < 0.01) gd.suspStart = S.time;
 
       if (sees) {
@@ -1340,6 +1389,9 @@
     } else if (k === 'echo') {
       reason = '파수꾼의 박수 파동이 움직이는 당신을 비췄습니다.';
       tip = '파수꾼이 박수를 치면(크고 붉은 파동) 그 자리에서 멈추세요. 멈춘 것은 보이지 않습니다.';
+    } else if (k === 'touch') {
+      reason = '파수꾼의 순찰로 위에 서 있다가 몸이 부딪혔습니다.';
+      tip = '파수꾼은 멈춘 것은 못 보지만 부딪힌 것은 느낍니다. 멈출 때는 회랑 가장자리나 벽 틈으로 비켜서세요.';
     } else if (k === 'alarm') {
       reason = '경보를 듣고 몰려온 경비원에게 발견됐습니다.';
       tip = '경보 중에는 경비원이 5초마다 당신 위치로 모입니다. 멈추지 말고 출구로, 막히면 커튼 뒤로.';
@@ -1386,7 +1438,7 @@
     if (st.noise <= S.noisePar) stars++;
     st.stars = stars;
     st.time = S.levelTime;
-    const key = (SETTINGS.hard ? 'h' : '') + String(S.levelIndex);
+    const key = lvKey(S.levelIndex);
     const prev = S.progress.best[key];
     st.newBest = !prev || st.noise < prev.noise;
     // 기록은 항목별로 병합한다: 최저 소음, 최단 시간, 한 번이라도 발각 없이 깼는지
@@ -1908,9 +1960,10 @@
     const cdk = 1 - S.clapCd / TUNING.clapCooldown;
     text(S.challenge ? `박수 ${S.challenge.left}` : '박수', 395, 17, 15, S.challenge && S.challenge.left <= 0 ? COLORS.guard : COLORS.player, 'left', cdk >= 1 ? 1 : 0.4);
     g.fillStyle = rgba(COLORS.player, 0.2);
-    g.fillRect(432, 13, 40, 8);
+    const cbx = S.challenge ? 452 : 432, cbw = S.challenge ? 36 : 40;
+    g.fillRect(cbx, 13, cbw, 8);
     g.fillStyle = rgba(COLORS.player, 0.9);
-    g.fillRect(432, 13, 40 * cdk, 8);
+    g.fillRect(cbx, 13, cbw * cdk, 8);
     // 마지막 소음 크기: 경비원이 들었으면 붉게
     const age = S.time - S.lastNoise.t;
     const nk = clamp(1 - age / 1.5, 0, 1);
@@ -2090,7 +2143,7 @@
     const ready = S.screenT >= 0.8;
     const retryLabel = S.checkpoint ? 'Enter: 체크포인트에서 재시작' : 'Enter: 다시 시도';
     text('점선: 마지막 6초 동안의 경비원(빨강)과 당신(청록) 동선', VIEW_W / 2, cy < VIEW_H / 2 ? cy + 100 : cy - 100, 12, [200, 200, 200], 'center', 0.6);
-    text(`${retryLabel}    R: 처음부터    Esc: 타이틀`, VIEW_W / 2, cy + 52, 14, [200, 200, 200], 'center', ready ? 0.8 : 0.3);
+    if (!S.isTouch) text(`${retryLabel}    R: 처음부터    Esc: 타이틀`, VIEW_W / 2, cy + 52, 14, [200, 200, 200], 'center', ready ? 0.8 : 0.3);
   }
 
   function caughtPanelY() {
@@ -2106,7 +2159,7 @@
       ? [['다시', () => startLevel(S.levelIndex, true)], ['결과 복사', copyResult], ['타이틀', () => setScreen('title')], [last ? '엔딩' : '다음 ▸', advanceScreen]]
       : [['재시도', retry], ['처음부터', () => startLevel(S.levelIndex, true)], ['타이틀', () => setScreen('title')]];
     const w = 150, h = 46, gap = 14;
-    const y = S.screen === 'win' ? VIEW_H / 2 + 150 : caughtPanelY() + 32;
+    const y = S.screen === 'win' ? VIEW_H / 2 + 104 : caughtPanelY() + 32;
     const x0 = VIEW_W / 2 - (list.length * w + (list.length - 1) * gap) / 2;
     return list.map(([label, act], i) => ({ label, act, x: x0 + i * (w + gap), y, w, h }));
   }
@@ -2123,7 +2176,7 @@
   }
 
   function renderWin() {
-    panel(280);
+    panel(S.isTouch ? 350 : 280);
     const st = S.stats;
     text('탈출 성공!', VIEW_W / 2, VIEW_H / 2 - 95, 40, COLORS.exit, 'center', 1, 'bold');
     if (S.challenge) text(`세 번의 박수 — 남은 박수 ${S.challenge.left} / ${TUNING.challengeClaps}`, VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
@@ -2139,8 +2192,8 @@
     if (st.masked) text(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
     text(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
-    if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + 142, 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
-    text(S.isTouch ? (last ? '탭: 엔딩' : '탭: 다음 레벨') : last ? 'Enter: 엔딩    R: 다시    C: 결과 복사' : 'Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
+    if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + (S.isTouch ? 164 : 142), 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
+    if (!S.isTouch) text(last ? 'Enter: 엔딩    R: 다시    C: 결과 복사' : 'Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
   }
 
   function menuItems() {
@@ -2160,7 +2213,7 @@
     return items;
   }
 
-  function allCleared() { return S.progress.unlocked >= window.LEVELS.length && S.progress.stars[String(window.LEVELS.length - 1)] > 0; }
+  function allCleared() { const n = window.LEVELS.length; return S.progress.unlocked >= n && (S.progress.stars[lvKey(n - 1, false)] > 0 || S.progress.stars[lvKey(n - 1, true)] > 0); }
 
   function menuRect(i, n) {
     const h = n > 10 ? 30 : 34, top = VIEW_H / 2 - (n * h) / 2 + 20;
@@ -2252,11 +2305,10 @@
   function renderEnd() {
     const t = S.screenT;
     const n = window.LEVELS.length;
-    const pre = SETTINGS.hard ? 'h' : '';
     let total = 0, time = 0, clean = 0;
     for (let i = 0; i < n; i++) {
-      total += S.progress.stars[pre + i] || 0;
-      const b = S.progress.best[pre + i];
+      total += S.progress.stars[lvKey(i)] || 0;
+      const b = S.progress.best[lvKey(i)];
       if (b) { time += b.bestTime ?? b.time; if (b.clean) clean++; }
     }
     g.fillStyle = 'rgba(0,0,0,0.6)';
@@ -2266,7 +2318,7 @@
     const t2 = t - 3;
     ENDING.forEach((line, i) => text(line, VIEW_W / 2, 230 + i * 30, 16, [225, 230, 235], 'center', clamp((t2 - i * 1.2) / 1, 0, 1)));
     const st = clamp((t2 - ENDING.length * 1.2) / 1, 0, 1);
-    if (S.lastChallenge != null) text(`도전 「세 번의 박수」 완주 — 박수 ${S.lastChallenge} / ${TUNING.challengeClaps}회 사용`, VIEW_W / 2, 458, 15, COLORS.treasure, 'center', st, 'bold');
+    if (S.lastChallenge != null) text(`도전 「세 번의 박수」 완주 — 박수 ${S.lastChallenge}회 · ${challengeTier(S.lastChallenge)}등급${S.lastChallenge > 9 ? ` (다음 등급: ${S.lastChallenge > 14 ? '14회 이하 은' : '9회 이하 금'})` : ' — 최고 등급!'}`, VIEW_W / 2, 458, 15, COLORS.treasure, 'center', st, 'bold');
     text(`별 ${total} / ${n * 3}   ·   발각 없이 턴 금고 ${clean} / ${n}   ·   최단 기록 합계 ${time.toFixed(1)}초`, VIEW_W / 2, 400, 16, COLORS.treasure, 'center', st);
     text(total >= n * 3 ? '완벽한 도둑. 하드 모드에 도전해 보세요 (설정).' : '하드 모드가 열렸습니다 (설정). 별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', VIEW_W / 2, 430, 14, [190, 200, 210], 'center', st);
     text('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', VIEW_W / 2, 490, 12, [150, 160, 170], 'center', st * 0.8);
@@ -2305,9 +2357,9 @@
       g.strokeRect(b.x, b.y, b.w, b.h);
       text(open ? `${i + 1}` : '잠김', b.x + b.w / 2, b.y + 18, open ? 18 : 13, open ? [255, 255, 255] : [120, 120, 120], 'center', 1, 'bold');
       if (open) text(window.LEVELS[i].name, b.x + b.w / 2, b.y + 36, 11, [180, 190, 200], 'center', 0.8);
-      const st = S.progress.stars[(SETTINGS.hard ? 'h' : '') + String(i)] || 0;
+      const st = S.progress.stars[lvKey(i)] || 0;
       if (open) text('★'.repeat(st) + '☆'.repeat(3 - st), b.x + b.w / 2, b.y + 50, 11, SETTINGS.hard ? COLORS.guard : COLORS.treasure, 'center', 0.85);
-      const best = S.progress.best[(SETTINGS.hard ? 'h' : '') + String(i)];
+      const best = S.progress.best[lvKey(i)];
       if (open && best) text(`${(best.bestTime ?? best.time).toFixed(1)}s`, b.x + b.w / 2, b.y + b.h + 12, 10, [150, 160, 170], 'center', 0.7);
     }
     const blink = 0.5 + 0.5 * Math.sin(performance.now() / 300);
@@ -2319,7 +2371,7 @@
       g.lineWidth = 1.5;
       g.strokeRect(cb.x, cb.y, cb.w, cb.h);
       const best = S.progress.challengeBest;
-      text(ok ? `도전: 세 번의 박수${best != null ? ` · 최소 ${best}회` : ''}${S.isTouch ? '' : ' (C)'}` : '도전: 세 번의 박수 · 엔딩 후 열림', cb.x + cb.w / 2, cb.y + cb.h / 2, 13, ok ? COLORS.treasure : [130, 130, 130], 'center', 0.9);
+      text(ok ? `도전: 세 번의 박수${best != null ? ` · ${challengeTier(best)} (${best}회)` : ' · 동21 은14 금9'}${S.isTouch ? '' : ' (C)'}` : '도전: 세 번의 박수 · 엔딩 후 열림', cb.x + cb.w / 2, cb.y + cb.h / 2, 13, ok ? COLORS.treasure : [130, 130, 130], 'center', 0.9);
     }
     if (SETTINGS.hard) text('하드 모드', VIEW_W / 2, 580, 13, COLORS.guard, 'center', 0.8, 'bold');
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, 470, 14, [255, 255, 255], 'center', Math.min(1, S.msgT));

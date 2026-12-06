@@ -21,5 +21,9 @@
 <script src="src/levels.js"></script>
 <script src="src/audio.js"></script>
 <script src="src/game.js"></script>
+<script>
+  // https에서만 오프라인 캐시를 켠다 (file://에서는 건너뜀)
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
 </body>
 </html>

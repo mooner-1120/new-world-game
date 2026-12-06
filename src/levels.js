@@ -3,9 +3,10 @@
 //       P 시작, $ 보물, E 출구, * 돌 줍기, B 종(주기적으로 울림)
 // 소문자(a~z): 경비원 순찰 지점. guards 배열의 각 항목이 하나의 경비원 경로.
 // 항목은 'abcd' 문자열이거나 { path: 'e', face: 'right' } (한 지점이면 그 자리에 서서 face 방향을 지킴).
-// 선택 속성: bell(종 주기, 초), alarm(마지막 보물을 훔치면 경보), parBonus(소음 목표 보정)
+// id: 저장 기록 키(레벨 순서가 바뀌어도 유지). 선택 속성: bell(종 주기, 초), alarm(마지막 보물을 훔치면 경보), parBonus(소음 목표 보정)
 window.LEVELS = [
   {
+    id: 'echo1',
     name: '첫 번째 메아리',
     stones: 0,
     parBonus: 900,
@@ -30,6 +31,7 @@ window.LEVELS = [
     guards: [],
   },
   {
+    id: 'behind',
     name: '등 뒤로',
     introReveal: true,
     stones: 0,
@@ -56,6 +58,7 @@ window.LEVELS = [
     guards: ['ab', { path: 'e', face: 'down' }],
   },
   {
+    id: 'stone',
     name: '돌멩이',
     stones: 3,
     hint: '출구를 지키는 경비원이 있습니다. 클릭해서 돌을 던져 다른 곳으로 유인하세요.',
@@ -80,6 +83,7 @@ window.LEVELS = [
     guards: ['ab', 'cd', { path: 'e', face: 'right' }],
   },
   {
+    id: 'gallery',
     name: '갤러리',
     chaseTip: true,
     stones: 2,
@@ -105,6 +109,7 @@ window.LEVELS = [
     guards: ['abcd', 'efhg'],
   },
   {
+    id: 'belltower',
     name: '종탑',
     ambience: 'wind',
     stones: 2,
@@ -133,6 +138,7 @@ window.LEVELS = [
     guards: ['ab', 'ef', 'hg', 'cd'],
   },
   {
+    id: 'cathedral',
     name: '대성당',
     ambience: 'cathedral',
     stones: 1,
@@ -162,6 +168,7 @@ window.LEVELS = [
     guards: [{ path: 'a', face: 'right' }, { path: 'b', face: 'left' }, 'cd', 'ef'],
   },
   {
+    id: 'blind',
     name: '맹인 파수꾼',
     ambience: 'hall',
     stones: 1,
@@ -176,9 +183,9 @@ window.LEVELS = [
       '#..#........................#..#',
       '#..#..######........######..#..#',
       '#..#..#....#........#....#..#..#',
-      '#..#..#.$..#...e....#..$.#..#..#',
+      '#..#..#.$..#........#..$.#..#..#',
       '#.*...#....#........#....#.....#',
-      '#..#..##.###........###.##..#..#',
+      '#..#..##.###...e....###.##..#..#',
       '#..#~~~~~~~~~~~~~~~~~~~~~~~~#..#',
       '#..#~~~~~~~~~~~~~~~~~~~~~~~~#..#',
       '#..#~~~~~~~~~~~~~~~~~~~~~~~~#..#',
@@ -190,6 +197,7 @@ window.LEVELS = [
     guards: [{ path: 'abcd', blind: true }, { path: 'e', face: 'down' }],
   },
   {
+    id: 'vault',
     name: '금고',
     ambience: 'vault',
     stones: 3,
