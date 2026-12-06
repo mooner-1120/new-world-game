@@ -21,6 +21,7 @@
     gravel: [190, 175, 150],
     curtain: [190, 120, 255],
     bell: [255, 235, 190],
+    marble: [170, 200, 255],
   };
 
   const TUNING = {
@@ -51,10 +52,10 @@
     loseSight: 1.8,
     occludedHearing: 0.5,
     humEvery: 2.4,
-    humR: 40,
+    humR: 60,
     memoryAlpha: 0.3,
-    bellR: 560,
-    bellMask: 2.2,
+    bellR: 440,
+    bellMask: 3.0,
     breathEvery: 1.1,
     breathR: 40,
     alarmEvery: 5,
@@ -93,7 +94,7 @@
     screenT: 0,
     levelIndex: 0,
     level: null,
-    grid: null, // 0 바닥, 1 벽, 2 자갈, 3 커튼
+    grid: null, // 0 바닥, 1 벽, 2 자갈, 3 커튼, 4 대리석
     W: 0,
     H: 0,
     player: null,
@@ -126,6 +127,12 @@
     alarm: false,
     alarmT: 0,
     graceT: 0,
+    trail: [],
+    ghost: [],
+    ghostT: 0,
+    ghostReplay: null,
+    decoys: [],
+    maskFlashed: false,
   };
 
   function loadProgress() {
@@ -166,6 +173,11 @@
     S.alarm = false;
     S.alarmT = 0;
     S.graceT = 0;
+    S.trail = [];
+    S.ghost = [];
+    S.ghostT = 0;
+    S.ghostReplay = null;
+    S.decoys = [];
     const waypoints = {};
     for (let y = 0; y < H; y++) {
       const row = L.map[y];
@@ -173,7 +185,7 @@
         const ch = x < row.length ? row[x] : '#';
         const cx = x * TILE + TILE / 2;
         const cy = y * TILE + TILE / 2;
-        S.grid[y * W + x] = ch === '#' ? 1 : ch === ',' ? 2 : ch === '%' ? 3 : 0;
+        S.grid[y * W + x] = ch === '#' ? 1 : ch === ',' ? 2 : ch === '%' ? 3 : ch === '~' ? 4 : 0;
         if (ch === 'P') S.player = makePlayer(cx, cy, L.stones || 0);
         else if (ch === '$') S.treasures.push({ x: cx, y: cy, taken: false, humT: Math.random() * 2, seenT: -99, known: false });
         else if (ch === 'E') S.exit = { x: cx, y: cy, humT: 0.5, seenT: -99, known: false };
@@ -192,7 +204,7 @@
     }
     S.levelTime = 0;
     S.clapCd = 0;
-    S.stats = { claps: 0, stonesThrown: 0, noise: 0, spotted: 0, retries: 0 };
+    S.stats = { claps: 0, stonesThrown: 0, noise: 0, spotted: 0, retries: 0, masked: 0 };
     S.msg = '';
     S.msgT = 0;
     S.shake = 0;
@@ -382,18 +394,24 @@
       ringWidth: opts.ringWidth || 1.5,
       wallAlpha: opts.wallAlpha ?? 1,
       reveals: opts.reveals ?? false,
+      revealGuards: opts.revealGuards ?? true,
       remember: opts.remember ?? false,
     };
     S.pulses.push(p);
     if (p.remember) markGravel(x, y, radius);
     if (opts.sound) {
-      const heard = hearSound(x, y, radius, opts.source, opts.sound);
+      const heard = hearSound(x, y, radius, opts.source, opts.sound, opts.target);
       if (kind === 'player' || kind === 'stone') {
         S.lastNoise = { r: radius, t: S.time, heard: heard > 0 };
         if (heard && kind === 'player') S.player.heardT = S.time;
       }
     }
-    if (kind === 'player' && !opts.quiet) S.stats.noise += radius;
+    if (kind === 'player' && !opts.quiet) {
+      if (S.maskT > 0) {
+        S.stats.masked += radius;
+        if (!S.maskFlashed) { S.maskFlashed = true; flash('종소리에 묻혔다 — 이 소리는 들리지 않는다'); }
+      } else S.stats.noise += radius;
+    }
     if (opts.cue) addCue(x, y, p.color, opts.cue);
     return p;
   }
@@ -412,7 +430,7 @@
     const t0y = Math.max(0, Math.floor((y - radius) / TILE)), t1y = Math.min(S.H - 1, Math.floor((y + radius) / TILE));
     for (let ty = t0y; ty <= t1y; ty++) for (let tx = t0x; tx <= t1x; tx++) {
       const k = ty * S.W + tx;
-      if ((S.grid[k] !== 2 && S.grid[k] !== 3) || S.knownGravel[k]) continue;
+      if (S.grid[k] < 2 || S.knownGravel[k]) continue;
       const cx = tx * TILE + TILE / 2, cy = ty * TILE + TILE / 2;
       if (dist(x, y, cx, cy) <= radius && lineOfSight(x, y, cx, cy)) S.knownGravel[k] = 1;
     }
@@ -441,7 +459,7 @@
             if ('known' in e) e.known = true;
           }
         };
-        S.guards.forEach(reveal);
+        if (p.revealGuards) S.guards.forEach(reveal);
         S.treasures.forEach((t) => !t.taken && reveal(t));
         S.pickups.forEach((t) => !t.taken && reveal(t));
         if (S.exit) reveal(S.exit);
@@ -451,9 +469,10 @@
   }
 
   // 경비원이 소리를 듣는다. 들은 경비원 수를 반환
-  function hearSound(x, y, radius, source, kind) {
+  function hearSound(x, y, radius, source, kind, target) {
     let count = 0;
-    if (S.maskT > 0 && kind !== 'shout' && kind !== 'alarm') return 0; // 종소리에 묻힘
+    if (S.maskT > 0 && kind !== 'shout' && kind !== 'alarm' && kind !== 'stone') return 0; // 종소리에 묻힘 (돌은 예외)
+    const tx = target ? target.x : x, ty = target ? target.y : y;
     for (const gd of S.guards) {
       if (gd === source) continue;
       const d = dist(x, y, gd.x, gd.y);
@@ -466,8 +485,8 @@
       gd.state = 'investigate';
       gd.heardKind = kind;
       gd.heardT = S.time;
-      gd.route = findPath(gd.x, gd.y, x, y);
-      gd.lastKnown = { x, y };
+      gd.route = findPath(gd.x, gd.y, tx, ty);
+      gd.lastKnown = { x: tx, y: ty };
       if (gd.icon !== '?' || S.time - gd.iconT > 1) {
         gd.icon = '?';
         gd.iconT = S.time;
@@ -599,6 +618,7 @@
       knownEnt: [S.treasures.map((t) => t.known), S.pickups.map((t) => t.known), S.exit ? S.exit.known : false],
       stats: { ...S.stats },
       time: S.levelTime,
+      alarm: S.alarm,
     };
   }
 
@@ -627,6 +647,7 @@
       }
       updateCamera(true);
       flash('체크포인트에서 다시 시작');
+      if (cp.alarm) { startAlarm(); S.alarmT = 2.5; }
     }
     // 발각·소음 기록은 재시작해도 유지된다 (별 평가 공정성)
     S.stats = { ...prevStats, retries: (prevStats.retries || 0) + 1 };
@@ -641,9 +662,11 @@
     S.clapCd = TUNING.clapCooldown;
     S.stats.claps++;
     const p = S.player;
+    const target = reverbTarget(p.x, p.y);
     const pulse = emitPulse(p.x, p.y, TUNING.clapR, 'player', {
-      sound: 'clap', fade: 2.4, reveals: true, remember: true, ringWidth: 3,
+      sound: 'clap', fade: 2.4, reveals: true, remember: true, ringWidth: 3, target,
     });
+    if (target) { S.decoys.push({ x: target.x, y: target.y, t: S.time }); addCue(target.x, target.y, COLORS.guard, 5000); }
     Sfx.clap();
     // 실제 메아리: 벽까지 거리에 따라 늦게 돌아오는 반향
     const ds = pulse.hits.filter((h) => h.wall).map((h) => h.d).sort((a, b) => a - b);
@@ -655,6 +678,20 @@
       Sfx.echo(q(0.9) * 0.0012, 0.12 * (1 - open * 0.5));
     }
     S.shake = 3;
+  }
+
+  // 대리석 위의 박수: 겨눈 방향에서 가장 멀리 반사되는 벽 지점이 소리의 출처로 들린다
+  function reverbTarget(x, y) {
+    if (!S.level.reverb || tileAt(x, y) !== 4) return null;
+    const w = toWorld(S.mouse);
+    const aim = Math.atan2(w.y - y, w.x - x);
+    // 겨눈 방향의 벽 (좁은 부채꼴 안에서 중앙값)
+    const ds = [];
+    for (let i = -4; i <= 4; i++) ds.push({ d: castRay(x, y, aim + i * 0.02, TUNING.clapR * 1.6), a: aim + i * 0.02 });
+    ds.sort((a, b) => a.d - b.d);
+    const best = ds[4];
+    const d = Math.max(0, best.d - 14);
+    return { x: x + Math.cos(best.a) * d, y: y + Math.sin(best.a) * d };
   }
 
   function throwStone(wx, wy) {
@@ -689,7 +726,11 @@
     p.sneaking = keys.has('ShiftLeft') || keys.has('ShiftRight');
     p.moving = mx !== 0 || my !== 0;
     const ox = p.x, oy = p.y;
+    const wasHidden = p.hidden;
     p.hidden = tileAt(p.x, p.y) === 3;
+    if (p.hidden && !wasHidden) onHide();
+    S.trail.push({ t: S.time, x: p.x, y: p.y });
+    while (S.trail.length && S.time - S.trail[0].t > 1.5) S.trail.shift();
     if (p.moving) {
       p.breathT = 0;
       const len = Math.hypot(mx, my);
@@ -747,6 +788,19 @@
       const left = S.treasures.filter((x) => !x.taken).length;
       if (left === 0) winLevel();
       else if (S.msgT <= 0) { flash(`출구가 잠겨 있습니다 — 보물 ${left}개 남음`); Sfx.locked(); }
+    }
+  }
+
+  // 커튼에 숨는 순간: 쫓던 경비원은 1초 전의 당신 위치를 기억하고 엉뚱한 방향을 추측한다
+  function onHide() {
+    const p = S.player;
+    const old = S.trail.find((q) => S.time - q.t <= 1.0) || S.trail[0] || p;
+    for (const gd of S.guards) {
+      if (gd.state !== 'chase' && gd.state !== 'alert') continue;
+      gd.lastKnown = { x: old.x, y: old.y };
+      gd.lastVel = { x: old.x - p.x + (Math.random() - 0.5) * 40, y: old.y - p.y + (Math.random() - 0.5) * 40 };
+      gd.predicted = false;
+      gd.route = [];
     }
   }
 
@@ -815,7 +869,7 @@
       const toP = Math.atan2(p.y - gd.y, p.x - gd.x);
       const inCone = d < TUNING.visionRange && Math.abs(angDiff(gd.dir, toP)) < TUNING.visionHalfAngle;
       const near = d < TUNING.nearSense && (p.moving && !p.sneaking);
-      const hiddenOk = !p.hidden || d < 20;
+      const hiddenOk = !p.hidden || (Math.floor(gd.x / TILE) === Math.floor(p.x / TILE) && Math.floor(gd.y / TILE) === Math.floor(p.y / TILE));
       const sees = (inCone || near) && hiddenOk && lineOfSight(gd.x, gd.y, p.x, p.y);
       if (sees && gd.suspicion < 0.01) gd.suspStart = S.time;
 
@@ -950,7 +1004,7 @@
       t.humT -= dt;
       if (t.humT <= 0) {
         t.humT = TUNING.humEvery;
-        emitPulse(t.x, t.y, TUNING.humR, 'treasure', { fade: 0.5, ringAlpha: 0.55, wallAlpha: 0, speed: 70, cue: 900 });
+        emitPulse(t.x, t.y, TUNING.humR, 'treasure', { fade: 0.5, ringAlpha: 0.7, ringWidth: 2, wallAlpha: 0, speed: 90, cue: 900 });
         const v = volFor(t.x, t.y);
         if (v > 0.03) Sfx.treasureHum(v, panFor(t.x));
       }
@@ -976,7 +1030,8 @@
     if (b.t <= 0) {
       b.t = b.every;
       S.maskT = TUNING.bellMask;
-      emitPulse(b.x, b.y, TUNING.bellR, 'bell', { fade: 2.6, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.8, reveals: true, remember: true, speed: 420, cue: 5000 });
+      S.maskFlashed = false;
+      emitPulse(b.x, b.y, TUNING.bellR, 'bell', { fade: 2.6, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.8, reveals: true, revealGuards: false, remember: true, speed: 420, cue: 5000 });
       Sfx.bell(clamp(volFor(b.x, b.y) + 0.3, 0, 1), panFor(b.x));
     }
   }
@@ -1030,6 +1085,9 @@
     if (S.time - gd.suspStart < 1.0) {
       reason = '모퉁이에서 경비원과 정면으로 마주쳤습니다.';
       tip = '모퉁이를 돌기 전에 붉은 발소리가 가까운지 확인하세요. 멈춰서 Shift를 누르면 숨소리로 주변을 느낄 수 있습니다.';
+    } else if (k === 'alarm') {
+      reason = '경보를 듣고 몰려온 경비원에게 발견됐습니다.';
+      tip = '경보 중에는 경비원이 5초마다 당신 위치로 모입니다. 멈추지 말고 출구로, 막히면 커튼 뒤로.';
     } else if (k && k !== 'sight' && SOUND_NAME[k]) {
       reason = `경비원이 당신의 ${SOUND_NAME[k]}를 듣고 다가와 발견했습니다.`;
       tip = {
@@ -1045,6 +1103,7 @@
       tip = '박수로 경비원이 어느 쪽을 보는지 확인하세요. 추격당하면 모퉁이를 돌아 시야를 끊거나 커튼 뒤에 숨으세요.';
     }
     S.caughtInfo = { gd, reason, tip, x: gd.x, y: gd.y };
+    S.ghostReplay = S.ghost.slice();
     emitPulse(S.player.x, S.player.y, 400, 'guard', { fade: 3, ringWidth: 3 });
   }
 
@@ -1096,6 +1155,13 @@
       updatePulses(dt);
       updateCamera(false);
       S.cues = S.cues.filter((c) => S.time - c.t < 1);
+      S.decoys = S.decoys.filter((c) => S.time - c.t < 1.6);
+      S.ghostT -= dt;
+      if (S.ghostT <= 0) {
+        S.ghostT = 0.1;
+        S.ghost.push({ p: { x: S.player.x, y: S.player.y }, g: S.guards.map((gd) => ({ x: gd.x, y: gd.y })) });
+        if (S.ghost.length > 60) S.ghost.shift();
+      }
     } else if (S.screen === 'caught') {
       const slow = S.screenT < 0.8 ? 0.25 : 1;
       updatePulses(dt * slow);
@@ -1166,6 +1232,16 @@
     for (let k = 0; k < S.knownGravel.length; k++) {
       if (!S.knownGravel[k]) continue;
       const x = (k % W) * TILE, y = ((k / W) | 0) * TILE;
+      if (S.grid[k] === 4) {
+        g.strokeStyle = rgba(COLORS.marble, 0.07);
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(x + 4, y + 12);
+        g.quadraticCurveTo(x + 10, y + 7, x + 16, y + 12);
+        g.quadraticCurveTo(x + 22, y + 17, x + 28, y + 12);
+        g.stroke();
+        continue;
+      }
       if (S.grid[k] === 3) {
         g.strokeStyle = rgba(COLORS.curtain, 0.45);
         g.lineWidth = 1.5;
@@ -1376,6 +1452,45 @@
         }
       }
     }
+    // 메아리 기만: 경비원이 소리의 출처로 착각한 지점
+    for (const dc of S.decoys) {
+      const a = 1 - (S.time - dc.t) / 1.6;
+      g.strokeStyle = rgba(COLORS.guard, a * 0.8);
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(dc.x, dc.y, 10 + (1 - a) * 16, 0, Math.PI * 2);
+      g.stroke();
+      g.font = 'bold 16px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = rgba(COLORS.guard, a);
+      g.fillText('?', dc.x, dc.y);
+    }
+    // 잡힌 뒤: 마지막 6초의 경비원 동선 유령 리플레이
+    if (S.screen === 'caught' && S.screenT > 0.8 && S.ghostReplay && S.ghostReplay.length > 1) {
+      const fr = S.ghostReplay;
+      const n = fr[0].g.length;
+      for (let i = 0; i < n; i++) {
+        g.strokeStyle = rgba(COLORS.guard, 0.35);
+        g.lineWidth = 2;
+        g.setLineDash([4, 4]);
+        g.beginPath();
+        fr.forEach((f, j) => (j ? g.lineTo(f.g[i].x, f.g[i].y) : g.moveTo(f.g[i].x, f.g[i].y)));
+        g.stroke();
+      }
+      g.strokeStyle = rgba(COLORS.player, 0.35);
+      g.beginPath();
+      fr.forEach((f, j) => (j ? g.lineTo(f.p.x, f.p.y) : g.moveTo(f.p.x, f.p.y)));
+      g.stroke();
+      g.setLineDash([]);
+      const k = Math.floor(((S.screenT - 0.8) * 10) % fr.length);
+      const f = fr[k];
+      f.g.forEach((q) => { g.fillStyle = rgba(COLORS.guard, 0.8); g.beginPath(); g.arc(q.x, q.y, 6, 0, Math.PI * 2); g.fill(); });
+      g.fillStyle = rgba(COLORS.player, 0.8);
+      g.beginPath();
+      g.arc(f.p.x, f.p.y, 4, 0, Math.PI * 2);
+      g.fill();
+    }
     // 플레이어
     const p = S.player;
     const heard = S.time - p.heardT < 0.8;
@@ -1389,6 +1504,15 @@
     g.beginPath();
     g.arc(p.x, p.y, PLAYER_R, p.facing - 0.6, p.facing + 0.6);
     g.stroke();
+    if (S.screen === 'play' && S.level.reverb && tileAt(p.x, p.y) === 4) {
+      const w = toWorld(S.mouse);
+      const aim = Math.atan2(w.y - p.y, w.x - p.x);
+      g.strokeStyle = rgba(COLORS.marble, 0.5);
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(p.x, p.y, 16, aim - 0.35, aim + 0.35);
+      g.stroke();
+    }
     // 돌 조준: 착지점 표시
     if (S.screen === 'play' && p.stones > 0 && S.mouse.y > HUD_H) {
       const w = toWorld(S.mouse);
@@ -1543,13 +1667,15 @@
       return;
     }
     const ci = S.caughtInfo || {};
-    const cy = VIEW_H - 105;
+    const psy = (S.player.y - S.cam.y) * ZOOM + HUD_H;
+    const cy = psy > (VIEW_H + HUD_H) / 2 ? HUD_H + 95 : VIEW_H - 105;
     panel(170, cy);
     text('붙잡혔다!', VIEW_W / 2, cy - 52, 32, COLORS.guard, 'center', 1, 'bold');
     text(ci.reason || '', VIEW_W / 2, cy - 14, 17, [235, 235, 235]);
     text('💡 ' + (ci.tip || ''), VIEW_W / 2, cy + 16, 15, COLORS.treasure, 'center', 0.9);
     const ready = S.screenT >= 1.0;
     const retryLabel = S.checkpoint ? 'Enter: 체크포인트에서 재시작' : 'Enter: 다시 시도';
+    text('점선: 마지막 6초 동안의 경비원(빨강)과 당신(청록) 동선', VIEW_W / 2, cy < VIEW_H / 2 ? cy + 100 : cy - 100, 12, [200, 200, 200], 'center', 0.6);
     text(`${retryLabel}    R: 처음부터    Esc: 타이틀`, VIEW_W / 2, cy + 52, 14, [200, 200, 200], 'center', ready ? 0.8 : 0.3);
   }
 
@@ -1566,6 +1692,7 @@
       [`★ 소음 ${Math.round(st.noise)} / 목표 ${S.noisePar}`, st.noise <= S.noisePar],
     ];
     rows.forEach(([s, ok], i) => text(s, VIEW_W / 2 - 110 + i * 0, VIEW_H / 2 + 2 + i * 24, 15, ok ? COLORS.exit : [150, 150, 150], 'left', ok ? 1 : 0.7));
+    if (st.masked) text(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
     text(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     text(last ? 'Enter: 엔딩    R: 다시' : 'Enter: 다음 레벨    R: 다시    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
@@ -1590,7 +1717,7 @@
   }
 
   function levelButtonRect(i, n) {
-    const w = 120, h = 58, gap = 12;
+    const w = 112, h = 58, gap = 10;
     const total = n * w + (n - 1) * gap;
     return { x: VIEW_W / 2 - total / 2 + i * (w + gap), y: 395, w, h };
   }
