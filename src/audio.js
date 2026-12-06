@@ -90,6 +90,7 @@ window.Sfx = (() => {
       noise(0.09, 220, 1.2, 0.5, -1); setTimeout(() => noise(0.09, 220, 1.2, 0.5, -1), 250);
       setTimeout(() => { noise(0.09, 220, 1.2, 0.5, 1); setTimeout(() => noise(0.09, 220, 1.2, 0.5, 1), 250); }, 900);
     },
+    guardClap(vol, pan) { noise(0.16, 1500, 0.8, 0.75 * vol, pan); noise(0.3, 700, 2, 0.2 * vol, pan); },
     clang(pan) { tone(180, 1.2, 0.18, 'square', pan, 90); noise(0.3, 600, 1, 0.5, pan); setTimeout(() => noise(0.5, 300, 1, 0.3, pan), 120); },
     // 레벨 배경음: 공간의 성격을 소리로 (hall | wind | cathedral | vault)
     ambience(type) {
