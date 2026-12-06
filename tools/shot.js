@@ -11,6 +11,8 @@ const path = require('path');
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  // ?level=N은 해금한 레벨까지만 열리므로, 빈 프로필에는 모든 레벨을 열어 둔다
+  if (level) await page.addInitScript(() => { if (!localStorage.getItem('echoThief.progress')) localStorage.setItem('echoThief.progress', JSON.stringify({ v: 2, unlocked: 8, stars: {}, best: {}, challengeBest: null, daily: {} })); });
   const url = 'file://' + path.resolve(__dirname, '..', 'index.html') + (level ? `?level=${level}&play` : '');
   await page.goto(url);
   await page.waitForTimeout(500);

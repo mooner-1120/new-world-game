@@ -889,15 +889,25 @@
     S.daily.live = key === today && !S.daily.trial; // 오늘 의뢰만 기록·연속 기록에 남는다 (지난 날짜는 연습)
     S.daily.friend = S.friendGhost && S.friendGhost.key === key ? S.friendGhost : null;
     startLevel(S.daily.level);
+    if (S.daily.trial && !S.daily.friend && S.daily.level >= S.progress.unlocked) flash(tr('아직 열지 않은 레벨의 체험 — 조금 어려울 수 있어요', "A level you haven't reached yet — it may be tough"));
     if (S.friendGhost && asked !== key) flash(tr('링크의 의뢰를 열 수 없어 오늘 의뢰로 엽니다', "Couldn't open that heist — opening today's"));
   }
   // 체험을 마친 사람을 1레벨로 이어 준다
+  // 처음 온 사람은 1레벨부터, 이미 진행 중인 사람은 열어 둔 마지막 레벨로
+  function trialResume() { return Math.min(S.progress.unlocked, window.LEVELS.length); }
+  function trialNextLabel(key) {
+    const n = trialResume();
+    if (key) return n > 1 ? tr(`Enter: ${n}레벨 이어서`, `Enter: continue level ${n}`) : tr('Enter: 1레벨부터 배우기', 'Enter: learn from level 1');
+    return n > 1 ? tr('이어서 하기 ▸', 'Continue ▸') : tr('처음부터 배우기 ▸', 'Learn from Lv 1 ▸');
+  }
   function startFromTrial() {
     S.daily = null;
     S.challenge = null;
-    S.tipsSeen.clear(); // 체험에서 본 팁을 1레벨에서 다시 보여 준다
-    startLevel(0);
-    flash(tr('1레벨부터 배워 보세요 — 엔딩을 보면 매일 친구와 겨룰 수 있어요', 'Learn from level 1 — finish the game to race friends every day'));
+    const n = trialResume();
+    if (n <= 1) S.tipsSeen.clear(); // 체험에서 본 팁을 1레벨에서 다시 보여 준다
+    startLevel(n - 1);
+    flash(n > 1 ? tr('엔딩을 보면 매일 의뢰가 기록되고 친구와 겨룰 수 있어요', 'Finish the game to record daily heists and race friends')
+      : tr('1레벨부터 배워 보세요 — 엔딩을 보면 매일 친구와 겨룰 수 있어요', 'Learn from level 1 — finish the game to race friends every day'));
   }
   // 레벨을 불러올 때마다 변형 규칙을 적용한다
   function applyDailyMods() {
@@ -1526,7 +1536,7 @@
   function updateTips() {
     const p = S.player, tu = S.tutorial, li = S.levelIndex;
     const tile = tileAt(p.x, p.y);
-    if (li === 0 || (S.daily && S.daily.trial)) { // 체험(처음 온 사람)에게도 첫 레벨의 안내를
+    if (li === 0 || (S.daily && S.daily.trial && S.progress.unlocked <= 1)) { // 체험(처음 온 사람)에게도 첫 레벨의 안내를
       if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', S.isTouch ? tr('벽이 보였나요? 왼쪽을 끌어 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Drag on the left to move. Walls you have seen stay faintly remembered.') : tr('벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Move with WASD. Walls you have seen stay faintly remembered.')); }
       if (!tu.clapped && S.levelTime > 2.5) showTip('clap', S.isTouch ? tr('오른쪽 아래 박수 버튼을 눌러 보세요.', 'Press the clap button at the bottom right.') : tr('Space — 어둠 속에서 박수를 쳐 보세요.', 'Space — clap in the dark.'));
       if (S.levelTime > 14 && S.treasures.some((t) => !t.taken && !t.known)) showTip('find', tr('금빛 링과 소리(헤드폰 권장), 화면 가장자리의 금색 삼각형이 보물 방향입니다.', 'Golden rings, the hum (headphones!) and gold triangles at the screen edge point to treasure.'));
@@ -1612,8 +1622,8 @@
       // 링크에 내 경로를 담아, 받은 사람이 같은 의뢰에서 내 유령과 함께 달리게 한다
       const url = /^https?:/.test(location.protocol) ? `\n${location.origin}${location.pathname}?daily=${d.key}#${friendHash(st)}` : '';
       const m = SETTINGS.lang === 'en'
-        ? `Echo Thief · Daily Heist #${no} (${md})${d.trial ? ' · trial, first try' : d.live ? '' : ' practice'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${lvName(S.level)} [${dailyLabel(d)}]\nnoise ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}s · spotted ${st.spotted}${cl}${url}`
-        : `메아리 도둑 · 오늘의 의뢰 #${no} (${md})${d.trial ? ' · 체험 · 첫 도전' : d.live ? '' : ' 연습'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${S.level.name} [${dailyLabel(d)}]\n소음 ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}초 · 발각 ${st.spotted}${cl}${url}`;
+        ? `Echo Thief · Daily Heist #${no} (${md})${d.trial ? ' · trial' : d.live ? '' : ' practice'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${lvName(S.level)} [${dailyLabel(d)}]\nnoise ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}s · spotted ${st.spotted}${cl}${url}`
+        : `메아리 도둑 · 오늘의 의뢰 #${no} (${md})${d.trial ? ' · 체험' : d.live ? '' : ' 연습'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${S.level.name} [${dailyLabel(d)}]\n소음 ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}초 · 발각 ${st.spotted}${cl}${url}`;
       try { navigator.clipboard.writeText(m).then(() => flash(tr('결과를 복사했습니다', 'Result copied')), () => flash(tr('복사할 수 없습니다', 'Could not copy'))); } catch (e) { flash(tr('복사할 수 없습니다', 'Could not copy')); }
       return;
     }
@@ -2231,7 +2241,7 @@
     const age = S.time - S.lastNoise.t;
     const nk = clamp(1 - age / 1.5, 0, 1);
     const ncol = S.lastNoise.heard ? COLORS.guard : COLORS.player;
-    hx += 6 + text(tr('소음', 'Noise'), hx, 17, 15, ncol, 'left', 0.5 + 0.5 * nk);
+    hx += 6 + text(tr('소리', 'Sound'), hx, 17, 15, ncol, 'left', 0.5 + 0.5 * nk);
     g.fillStyle = 'rgba(255,255,255,0.08)';
     g.fillRect(hx, 13, 80, 8);
     g.fillStyle = rgba(ncol, 0.3 + 0.7 * nk);
@@ -2431,7 +2441,7 @@
     if (!S.isTouch) return [];
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     if (S.daily && S.screen === 'win') {
-      const list2 = [[tr('다시', 'Replay'), () => startLevel(S.levelIndex, true)], [tr('결과 복사', 'Copy'), copyResult], S.daily.trial ? [tr('처음부터 배우기 ▸', 'Learn from Lv 1 ▸'), startFromTrial] : [tr('타이틀', 'Title'), () => setScreen('title')]];
+      const list2 = [[tr('다시', 'Replay'), () => startLevel(S.levelIndex, true)], [tr('결과 복사', 'Copy'), copyResult], S.daily.trial ? [trialNextLabel(false), startFromTrial] : [tr('타이틀', 'Title'), () => setScreen('title')]];
       const w = 150, gap = 14, x0 = VIEW_W / 2 - (list2.length * w + (list2.length - 1) * gap) / 2;
       return list2.map(([label, act], i) => ({ label, act, x: x0 + i * (w + gap), y: VIEW_H / 2 + 104, w, h: 46 }));
     }
@@ -2478,7 +2488,7 @@
     text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}`), VIEW_W / 2, VIEW_H / 2 + (st.masked ? 90 : 85), 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + (S.isTouch ? 164 : 142), 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
-    if (!S.isTouch && S.daily) text(S.daily.trial ? tr('Enter: 1레벨부터 배우기    R: 다시    C: 결과 복사', 'Enter: learn from level 1    R: replay    C: copy result') : tr('Enter: 타이틀    R: 다시    C: 결과 복사', 'Enter: title    R: replay    C: copy result'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
+    if (!S.isTouch && S.daily) text(S.daily.trial ? trialNextLabel(true) + tr('    R: 다시    C: 결과 복사', '    R: replay    C: copy result') : tr('Enter: 타이틀    R: 다시    C: 결과 복사', 'Enter: title    R: replay    C: copy result'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
     else if (!S.isTouch) text(last ? tr('Enter: 엔딩    R: 다시    C: 결과 복사', 'Enter: ending    R: replay    C: copy result') : tr('Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', 'Enter: next level    R: replay    C: copy result    Esc: title'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
   }
 
@@ -2692,14 +2702,14 @@
       const rec0 = (S.progress.daily || {})[d.key];
       const rec = rec0 && (!rec0.lv || rec0.lv === window.LEVELS[d.level].id) ? rec0 : null;
       const streak = dailyStreak();
-      g.strokeStyle = ok ? rgba(COLORS.exit, 0.7) : 'rgba(120,120,120,0.35)';
+      g.strokeStyle = ok ? rgba(COLORS.exit, 0.7) : rgba(COLORS.player, 0.4);
       g.lineWidth = 1.5;
       g.strokeRect(db.x, db.y, db.w, db.h);
       const md = `${+d.key.slice(4, 6)}/${+d.key.slice(6)}`;
       const label = ok
         ? `${tr('오늘의 의뢰', 'Daily Heist')} #${dailyNumber(d.key)} · ${lvName(window.LEVELS[d.level])}${rec ? ' ' + '★'.repeat(rec.stars) : ''}${S.isTouch ? '' : ' (D)'}`
         : tr(`오늘의 의뢰 체험 · 기록 없음${S.isTouch ? '' : ' (D)'}`, `Daily Heist trial · not recorded${S.isTouch ? '' : ' (D)'}`);
-      text(label, db.x + db.w / 2, db.y + db.h / 2, 13, ok ? COLORS.exit : [130, 130, 130], 'center', 0.9, '', db.w - 12);
+      text(label, db.x + db.w / 2, db.y + db.h / 2, 13, ok ? COLORS.exit : COLORS.player, 'center', 0.9, '', db.w - 12);
       if (ok) text(dailyLabel(d) + (streak > 0 ? tr(` · 연속 ${streak}일`, ` · ${streak}-day streak`) : ''), db.x + db.w / 2, db.y + db.h + 12, 11, COLORS.exit, 'center', 0.75, '', db.w);
     }
     if (SETTINGS.hard) text(tr('하드 모드', 'HARD MODE'), VIEW_W / 2, 580, 13, COLORS.guard, 'center', 0.8, 'bold');
@@ -2739,8 +2749,10 @@
   }
   if (qs.has('daily') && (allCleared() || S.friendGhost)) startDaily(/^\d{8}$/.test(qs.get('daily')) ? qs.get('daily') : localDateKey(), !!S.friendGhost);
   else if (qs.has('level')) {
-    const n = clamp(parseInt(qs.get('level'), 10) - 1 || 0, 0, Math.min(S.progress.unlocked, window.LEVELS.length) - 1); // 공유 링크로 잠긴 레벨을 건너뛰지 않는다
+    const want = clamp(parseInt(qs.get('level'), 10) - 1 || 0, 0, window.LEVELS.length - 1);
+    const n = Math.min(want, trialResume() - 1); // 공유 링크로 잠긴 레벨을 건너뛰지 않는다
     startLevel(n, qs.has('play'));
+    if (n < want) flash(tr(`${want + 1}레벨은 아직 잠겨 있어요 — ${n + 1}레벨부터`, `Level ${want + 1} is still locked — starting at level ${n + 1}`));
   }
 
   window.GAME = { S, TUNING, packPath, unpackPath, startDaily, dailyFor, dailyNumber, startLevel, retry, clap, throwStone, keys, update, render, findPath, castRay, setScreen };
