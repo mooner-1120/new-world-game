@@ -237,9 +237,10 @@
   function loadGhosts() { try { return JSON.parse(localStorage.getItem('echoThief.ghosts') || '{}'); } catch (e) { return {}; } }
   function encodePath(pts) { const out = []; let px = 0, py = 0; for (const [x, y] of pts) { out.push(x - px, y - py); px = x; py = y; } return out.join(','); }
   function decodePath(str) { const a = str.split(',').map(Number), pts = []; let x = 0, y = 0; for (let i = 0; i + 1 < a.length; i += 2) { x += a[i]; y += a[i + 1]; pts.push([x, y]); } return pts; }
+  function mapHash(L) { let h = 0; for (const c of L.map.join('') + JSON.stringify(L.guards)) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0; return h; }
   function saveGhost(key, time, pts) {
     const all = loadGhosts();
-    all[key] = { t: +time.toFixed(1), p: encodePath(pts) };
+    all[key] = { t: +time.toFixed(1), m: mapHash(S.level), p: encodePath(pts) };
     try { localStorage.setItem('echoThief.ghosts', JSON.stringify(all)); } catch (e) { /* 용량 초과 등은 무시 */ }
   }
   function saveProgress() {
@@ -552,7 +553,9 @@
     const arrow = d < 40 ? '•' : ARROWS[(Math.round(a / (Math.PI / 4)) + 8) % 8];
     const near = d < 120 ? tr('아주 가까이', 'very close') : d < 280 ? tr('가까이', 'near') : tr('멀리', 'far');
     const ears = S.daily && S.daily.mods.includes('ears'); // 귀로만: 무슨 소리인지만, 방향·거리는 숨김
-    S.captions[key] = { text: ears ? label : `${arrow} ${label} · ${near}`, t: S.time, danger: key[0] === 'g' || key === 'alarm' || key === 'shout' };
+    const danger = key[0] === 'g' || key === 'alarm' || key === 'shout';
+    if (ears) key = 'ears:' + label; // 방향이 없으니 같은 소리는 한 줄로
+    S.captions[key] = { text: ears ? label : `${arrow} ${label} · ${near}`, t: S.time, danger };
   }
 
   function markGravel(x, y, radius) {
@@ -800,11 +803,15 @@
   function dailyLevelRaw(key, rnd = mulberry32(dailySeed(key))) { return 1 + Math.floor(rnd() * (window.LEVELS.length - 1)); } // 튜토리얼인 1레벨은 제외
   // 회차 번호: 첫 의뢰(2026-12-06)가 #1
   function dailyNumber(key) { return Math.round((new Date(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6)) - new Date(2026, 11, 6)) / 864e5) + 1; }
+  // 전날의 '최종' 레벨과 같으면 다시 뽑는다 (전날도 같은 규칙으로 정해짐, 깊이 제한)
+  function dailyLevel(key, depth) {
+    const rnd = mulberry32(dailySeed(key));
+    let lv = dailyLevelRaw(key, rnd);
+    if (depth > 0 && lv === dailyLevel(shiftDate(key, -1), depth - 1)[0]) lv = 1 + ((lv - 1 + 1 + Math.floor(rnd() * (window.LEVELS.length - 2))) % (window.LEVELS.length - 1));
+    return [lv, rnd];
+  }
   function dailyFor(key) {
-    const h = dailySeed(key);
-    const rnd = mulberry32(h);
-    let level = dailyLevelRaw(key, rnd);
-    if (level === dailyLevelRaw(shiftDate(key, -1))) level = 1 + ((level - 1 + 1 + Math.floor(rnd() * (window.LEVELS.length - 2))) % (window.LEVELS.length - 1)); // 전날과 같은 레벨은 피한다
+    const [level, rnd] = dailyLevel(key, 4);
     const id = window.LEVELS[level].id;
     const pool = Object.keys(DAILY_MODS).filter((k) => { const m = DAILY_MODS[k]; return m.only ? m.only.includes(id) : !m.skip.includes(id); });
     const mods = [];
@@ -880,8 +887,9 @@
   function startLevel(i, skipIntro = false) {
     loadLevel(i);
     S.dailyClaps = S.daily && S.daily.mods.includes('claps') ? { left: 3, used: 0, max: 3 } : null;
-    const gh = !S.daily && !S.challenge ? loadGhosts()[lvKey(i)] : null;
-    S.bestGhost = gh ? { t: gh.t, pts: decodePath(gh.p) } : null;
+    // 하드 모드는 '흐려지는 기억'이 핵심이라 길잡이가 되는 유령을 띄우지 않는다
+    const gh = !S.daily && !S.challenge && !hardNow() ? loadGhosts()[lvKey(i)] : null;
+    S.bestGhost = gh && gh.m === mapHash(S.level) ? { t: gh.t, pts: decodePath(gh.p) } : null;
     Sfx.ambience(window.LEVELS[i].ambience || 'hall');
     S.checkpoint = null;
     setScreen(skipIntro ? 'play' : 'intro');
@@ -1577,6 +1585,7 @@
         stars: Math.max(prev ? prev.stars : 0, stars),
         noise: Math.min(prev ? prev.noise : Infinity, Math.round(st.noise)),
         time: Math.min(prev ? prev.time : Infinity, +st.time.toFixed(1)),
+        lv: S.level.id, // 의뢰 알고리즘이 바뀌어도 어떤 레벨의 기록인지 안다
       };
       saveProgress();
       return;
@@ -2014,18 +2023,26 @@
     // 최고 기록 유령: 지난번 가장 조용했던 나 (벽은 밝히지 않는다)
     if (S.bestGhost && SETTINGS.bestGhost && (S.screen === 'play' || S.screen === 'paused')) {
       const pts = S.bestGhost.pts, f = S.levelTime * 10, i = Math.floor(f);
-      if (i < pts.length) {
-        const a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)], k = f - i;
+      const over = i - (pts.length - 1); // 경로가 끝난 뒤 0.6초 동안 출구에서 사라진다
+      if (pts.length && over < 6) {
+        const ii = Math.min(i, pts.length - 1);
+        const a = pts[ii], b = pts[Math.min(ii + 1, pts.length - 1)];
+        const jump = Math.hypot(b[0] - a[0], b[1] - a[1]) > 40; // 체크포인트 이음매: 보간하지 않는다
+        const k = over > 0 || jump ? 0 : f - i;
         const gx = a[0] + (b[0] - a[0]) * k, gy = a[1] + (b[1] - a[1]) * k;
-        g.strokeStyle = 'rgba(200,240,255,0.18)';
+        const alpha = over > 0 ? 1 - over / 6 : 1;
+        g.strokeStyle = `rgba(200,240,255,${0.18 * alpha})`;
         g.lineWidth = 2;
         g.beginPath();
-        for (let j = Math.max(0, i - 8); j <= i; j++) (j === Math.max(0, i - 8) ? g.moveTo(pts[j][0], pts[j][1]) : g.lineTo(pts[j][0], pts[j][1]));
-        g.lineTo(gx, gy);
+        for (let j = Math.max(1, ii - 7); j <= ii; j++) {
+          const q = pts[j - 1], r = pts[j];
+          if (Math.hypot(r[0] - q[0], r[1] - q[1]) > 40) continue;
+          g.moveTo(q[0], q[1]); g.lineTo(r[0], r[1]);
+        }
         g.stroke();
-        g.fillStyle = 'rgba(200,240,255,0.35)';
+        g.fillStyle = `rgba(200,240,255,${0.35 * alpha})`;
         g.beginPath();
-        g.arc(gx, gy, PLAYER_R - 2, 0, Math.PI * 2);
+        g.arc(gx, gy, (PLAYER_R - 2) * (over > 0 ? 1 + over / 3 : 1), 0, Math.PI * 2);
         g.fill();
       }
     }
@@ -2469,7 +2486,7 @@
   function ghostNote(st) {
     if (st.ghostDiff == null || !SETTINGS.bestGhost) return '';
     const d = Math.abs(st.ghostDiff).toFixed(1);
-    return st.ghostDiff < 0 ? tr(` · 유령보다 ${d}초 빠름`, ` · ${d}s ahead of ghost`) : tr(` · 유령보다 ${d}초 느림`, ` · ${d}s behind ghost`);
+    return st.ghostDiff < 0 ? tr(` · 가장 조용했던 판보다 ${d}초 빠름`, ` · ${d}s faster than your quietest run`) : tr(` · 가장 조용했던 판보다 ${d}초 느림`, ` · ${d}s slower than your quietest run`);
   }
   function onOff(v) { return v ? tr('켬', 'On') : tr('끔', 'Off'); }
   const ENDING = [
@@ -2588,7 +2605,8 @@
       const db = dailyButtonRect();
       const ok = allCleared();
       const d = dailyFor(localDateKey());
-      const rec = (S.progress.daily || {})[d.key];
+      const rec0 = (S.progress.daily || {})[d.key];
+      const rec = rec0 && (!rec0.lv || rec0.lv === window.LEVELS[d.level].id) ? rec0 : null;
       const streak = dailyStreak();
       g.strokeStyle = ok ? rgba(COLORS.exit, 0.7) : 'rgba(120,120,120,0.35)';
       g.lineWidth = 1.5;
