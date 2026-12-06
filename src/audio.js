@@ -6,6 +6,8 @@ window.Sfx = (() => {
   let volume = 0.6;
   let amb = null; // 현재 배경 앰비언스 노드들
   let alarmNodes = null;
+  let ambGain = null;
+  let ambVol = 0.7;
 
   function ensure() {
     if (!ctx) {
@@ -15,6 +17,9 @@ window.Sfx = (() => {
       master = ctx.createGain();
       master.gain.value = muted ? 0 : volume;
       master.connect(ctx.destination);
+      ambGain = ctx.createGain();
+      ambGain.gain.value = ambVol;
+      ambGain.connect(master);
     }
     if (ctx.state === 'suspended') ctx.resume();
     return ctx;
@@ -80,6 +85,12 @@ window.Sfx = (() => {
     unlock: ensure,
     toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : volume; return muted; },
     setVolume(v) { volume = v; if (master && !muted) master.gain.value = v; },
+    setAmbVolume(v) { ambVol = v; if (ambGain) ambGain.gain.value = v; },
+    stereoTest() {
+      noise(0.09, 220, 1.2, 0.5, -1); setTimeout(() => noise(0.09, 220, 1.2, 0.5, -1), 250);
+      setTimeout(() => { noise(0.09, 220, 1.2, 0.5, 1); setTimeout(() => noise(0.09, 220, 1.2, 0.5, 1), 250); }, 900);
+    },
+    clang(pan) { tone(180, 1.2, 0.18, 'square', pan, 90); noise(0.3, 600, 1, 0.5, pan); setTimeout(() => noise(0.5, 300, 1, 0.3, pan), 120); },
     // 레벨 배경음: 공간의 성격을 소리로 (hall | wind | cathedral | vault)
     ambience(type) {
       if (!ensure()) return;
@@ -99,7 +110,7 @@ window.Sfx = (() => {
       f.type = P[0]; f.frequency.value = P[1]; f.Q.value = P[2];
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(P[3], t + 1.5);
-      src.connect(f); f.connect(g); g.connect(master);
+      src.connect(f); f.connect(g); g.connect(ambGain);
       src.start(t);
       const nodes = [src];
       // 바람과 대성당은 천천히 숨 쉬듯 출렁인다
@@ -118,7 +129,7 @@ window.Sfx = (() => {
         const og = ctx.createGain();
         o.frequency.value = type === 'vault' ? 55 : 82;
         og.gain.value = type === 'vault' ? 0.03 : 0.015;
-        o.connect(og); og.connect(master);
+        o.connect(og); og.connect(ambGain);
         o.start(t);
         nodes.push(o);
       }

@@ -1,0 +1,10 @@
+{
+  "name": "메아리 도둑 — Echo Thief",
+  "short_name": "메아리 도둑",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

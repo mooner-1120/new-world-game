@@ -31,6 +31,7 @@ window.LEVELS = [
   },
   {
     name: '등 뒤로',
+    introReveal: true,
     stones: 0,
     parBonus: 600,
     hint: '금고 문 앞 경비원의 등 뒤를 지나려면 Shift로 살금살금 걸으세요.',
@@ -80,6 +81,7 @@ window.LEVELS = [
   },
   {
     name: '갤러리',
+    chaseTip: true,
     stones: 2,
     hint: '자갈은 살금살금 걸어도 시끄럽습니다. 보랏빛 커튼 뒤에 숨으면 보이지 않아요.',
     map: [

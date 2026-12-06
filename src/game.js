@@ -66,7 +66,7 @@
   // ---------- 설정 (localStorage) ----------
   const SETTINGS = loadSettings();
   function loadSettings() {
-    const d = { volume: 0.6, shake: true, captions: true, contrast: false, speed: 1, hard: false };
+    const d = { volume: 0.6, amb: 0.7, shake: true, captions: true, contrast: false, speed: 1, hard: false };
     try { return { ...d, ...JSON.parse(localStorage.getItem('echoThief.settings') || '{}') }; } catch (e) { return d; }
   }
   function saveSettings() {
@@ -108,7 +108,7 @@
   }
   window.addEventListener('resize', fitCanvas);
   fitCanvas();
-  setTimeout(() => Sfx.setVolume(SETTINGS.volume), 0);
+  setTimeout(() => { Sfx.setVolume(SETTINGS.volume); Sfx.setAmbVolume(SETTINGS.amb); }, 0);
 
   // ---------- 상태 ----------
   const S = {
@@ -162,7 +162,7 @@
     tipsSeen: new Set(),
     menuIndex: 0,
     menuFrom: 'play',
-    isTouch: false,
+    isTouch: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
     joyId: null,
     touchOrigin: null,
     touchMove: null,
@@ -257,6 +257,7 @@
     S.tip = null;
     S.tutorial = { start: 0, clapped: false, moved: false };
     S.noisePar = computeNoisePar();
+    if (L.chaseTip) for (let k = 0; k < S.grid.length; k++) if (S.grid[k] === 3) S.knownGravel[k] = 1;
     updateCamera(true);
   }
 
@@ -571,7 +572,9 @@
     if (!e.repeat) onKey(e.code);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
-  window.addEventListener('blur', () => keys.clear());
+  const autoPause = () => { keys.clear(); if (S.screen === 'play') setScreen('paused'); };
+  window.addEventListener('blur', autoPause);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
 
   function toCanvas(e) {
     const r = canvas.getBoundingClientRect();
@@ -595,7 +598,7 @@
   // ---------- 터치 ----------
   const touchPt = (t) => toCanvas(t);
   const inCircle = (m, b) => dist(m.x, m.y, b.x, b.y) <= b.r;
-  canvas.addEventListener('touchstart', (e) => {
+  window.addEventListener('touchstart', (e) => {
     e.preventDefault();
     Sfx.unlock();
     S.isTouch = true;
@@ -624,7 +627,7 @@
       if (S.stoneArmed && m.y > HUD_H) { const w = toWorld(m); throwStone(w.x, w.y); S.stoneArmed = false; }
     }
   }, { passive: false });
-  canvas.addEventListener('touchmove', (e) => {
+  window.addEventListener('touchmove', (e) => {
     e.preventDefault();
     for (const t of e.changedTouches) {
       if (t.identifier !== S.joyId) continue;
@@ -639,8 +642,8 @@
     e.preventDefault();
     for (const t of e.changedTouches) if (t.identifier === S.joyId) { S.joyId = null; S.touchMove = null; S.touchOrigin = null; }
   };
-  canvas.addEventListener('touchend', endTouch, { passive: false });
-  canvas.addEventListener('touchcancel', endTouch, { passive: false });
+  window.addEventListener('touchend', endTouch, { passive: false });
+  window.addEventListener('touchcancel', endTouch, { passive: false });
 
   const inputReady = () => S.screenT > 0.6;
 
@@ -676,6 +679,7 @@
         else if (code === 'Escape') setScreen('title');
         break;
       case 'win':
+        if (code === 'KeyC') { copyResult(); break; }
         if (!inputReady()) break;
         if (code === 'Enter' || code === 'Space') advanceScreen();
         else if (code === 'KeyR') startLevel(S.levelIndex, true);
@@ -729,6 +733,7 @@
       const d = dist(px, py, x, y);
       const a = Math.atan2(y - py, x - px);
       if (d < TUNING.visionRange + 24 && Math.abs(angDiff(gd.postDir ?? 0, a)) < TUNING.visionHalfAngle + 0.25 && lineOfSight(px, py, x, y)) return true;
+      if (d < TUNING.walkStepR + 40) return true; // 걸음 소리가 들리는 거리
     }
     return false;
   }
@@ -738,7 +743,7 @@
     // 체크포인트는 최근 1.5초의 발자취 중 고정 경비원에게 보이지 않는 가장 최근 위치
     let safe = { x: p.x, y: p.y };
     if (postSees(p.x, p.y)) {
-      const cand = S.trail.slice().reverse().find((q) => !postSees(q.x, q.y));
+      const cand = S.trail.slice().reverse().find((q) => !postSees(q.x, q.y)) || (S.checkpoint && { x: S.checkpoint.x, y: S.checkpoint.y });
       safe = cand ? { x: cand.x, y: cand.y } : S.trail[0] || safe;
     }
     S.checkpoint = {
@@ -870,7 +875,7 @@
     p.hidden = tileAt(p.x, p.y) === 3;
     if (p.hidden && !wasHidden) onHide();
     S.trail.push({ t: S.time, x: p.x, y: p.y });
-    while (S.trail.length && S.time - S.trail[0].t > 1.5) S.trail.shift();
+    while (S.trail.length && S.time - S.trail[0].t > 4) S.trail.shift();
     if (p.moving) {
       p.breathT = 0;
       const len = Math.hypot(mx, my);
@@ -938,7 +943,7 @@
   // 커튼에 숨는 순간: 쫓던 경비원은 1초 전의 당신 위치를 기억하고 엉뚱한 방향을 추측한다
   function onHide() {
     const p = S.player;
-    const old = S.trail.find((q) => S.time - q.t <= 1.0) || S.trail[0] || p;
+    const old = S.trail.find((q) => S.time - q.t <= 1.0) || S.trail[S.trail.length - 1] || p;
     for (const gd of S.guards) {
       if (gd.state !== 'chase' && gd.state !== 'alert') continue;
       gd.lastKnown = { x: old.x, y: old.y };
@@ -997,6 +1002,7 @@
     gd.lostT = 0;
     gd.seenT = S.time;
     S.stats.spotted++;
+    if (S.isTouch && navigator.vibrate) try { navigator.vibrate(120); } catch (e) { /* 무시 */ }
     gd.predicted = false;
     if (S.time - gd.heardT > 8) gd.heardKind = null;
     Sfx.alert(panFor(gd.x));
@@ -1190,9 +1196,11 @@
     if (!restoring && S.exits.length > 1) {
       const i = Math.floor(Math.random() * S.exits.length);
       S.exits[i].sealed = true;
-      const open = S.exits.find((e) => !e.sealed);
-      const side = open.x < S.W * TILE / 2 ? '서쪽' : '동쪽';
-      flash(`경보! 출구 하나가 봉쇄됐다 — ${side} 출구로!`);
+      const sealed = S.exits[i];
+      Sfx.clang(panFor(sealed.x));
+      caption('seal', '철문이 닫히는 소리', sealed.x, sealed.y);
+      S.exits.forEach((e) => { if (!e.sealed) e.humT = 0.3; });
+      flash('경보! 출구 하나가 봉쇄됐다 — 열린 출구의 울림을 들어라');
       saveCheckpoint();
     } else if (!restoring) flash('경보! 경비원들이 몰려온다 — 출구로!');
   }
@@ -1227,11 +1235,16 @@
     const p = S.player, tu = S.tutorial, li = S.levelIndex;
     const tile = tileAt(p.x, p.y);
     if (li === 0) {
-      if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', '벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.'); }
+      if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', S.isTouch ? '벽이 보였나요? 왼쪽을 끌어 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.' : '벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.'); }
       if (!tu.clapped && S.levelTime > 2.5) showTip('clap', S.isTouch ? '오른쪽 아래 박수 버튼을 눌러 보세요.' : 'Space — 어둠 속에서 박수를 쳐 보세요.');
       if (S.levelTime > 14 && S.treasures.some((t) => !t.taken && !t.known)) showTip('find', '금빛 링과 소리(헤드폰 권장), 화면 가장자리의 금색 삼각형이 보물 방향입니다.');
       if (S.treasures.every((t) => t.taken)) showTip('exit', '출구가 열렸습니다. 초록 울림을 따라가세요.');
     }
+    // L2: 고정 경비원을 한 번 비춰 시야를 반드시 보여 준다
+    if (S.level.introReveal && S.levelTime > 0.8 && S.levelTime < 4.5) {
+      for (const gd of S.guards) if (gd.path.length === 1) gd.seenT = S.time;
+    }
+    if (S.level.chaseTip && S.levelTime > 1.2) showTip('chaseTip', '보랏빛 물결은 커튼입니다. 추격당하면 모퉁이를 돌아 커튼 속으로 숨으세요.');
     if (S.guards.some((gd) => S.time - gd.seenT < 0.1)) showTip('cone', '붉은 부채꼴은 경비원의 시야입니다. 등 뒤는 안전하고, 가까우면 발소리를 듣습니다.');
     if (tile === 2) showTip('gravel', '자갈: 살금살금 걸어도 시끄럽습니다.');
     if (tile === 3) showTip('curtain', '커튼 속: 경비원이 같은 칸에 들어오지 않는 한 보이지 않습니다.');
@@ -1258,6 +1271,7 @@
   function caught(gd) {
     setScreen('caught');
     Sfx.caught();
+    if (S.isTouch && navigator.vibrate) try { navigator.vibrate([60, 40, 200]); } catch (e) { /* 무시 */ }
     S.shake = 8;
     let reason, tip;
     const k = S.time - gd.heardT < 10 ? gd.heardKind : null;
@@ -1286,6 +1300,14 @@
     emitPulse(S.player.x, S.player.y, 400, 'guard', { fade: 3, ringWidth: 3 });
   }
 
+  function copyResult() {
+    const st = S.stats;
+    const msg = `메아리 도둑 ${'★'.repeat(st.stars)}${'☆'.repeat(3 - st.stars)} ${S.levelIndex + 1}. ${S.level.name} · ${st.time.toFixed(1)}초 · 소음 ${Math.round(st.noise)} · 발각 ${st.spotted}${SETTINGS.hard ? ' · 하드' : ''}`;
+    try {
+      navigator.clipboard.writeText(msg).then(() => flash('결과를 복사했습니다'), () => flash('복사할 수 없습니다'));
+    } catch (e) { flash('복사할 수 없습니다'); }
+  }
+
   function startExit(e) {
     setScreen('exiting');
     S.exitAt = { x: e.x, y: e.y };
@@ -1302,10 +1324,12 @@
     if (st.noise <= S.noisePar) stars++;
     st.stars = stars;
     st.time = S.levelTime;
-    const key = String(S.levelIndex);
+    const key = (SETTINGS.hard ? 'h' : '') + String(S.levelIndex);
     const prevBest = S.progress.best[key];
     st.newBest = !prevBest || st.noise < prevBest.noise;
-    if (st.newBest) S.progress.best[key] = { noise: Math.round(st.noise), time: +st.time.toFixed(1) };
+    if (st.newBest) S.progress.best[key] = { noise: Math.round(st.noise), time: +st.time.toFixed(1), clean: st.spotted === 0 };
+    else if (st.spotted === 0) S.progress.best[key].clean = true;
+    if (!prevBest || st.time < (prevBest.bestTime ?? prevBest.time)) S.progress.best[key].bestTime = +st.time.toFixed(1);
     S.progress.stars[key] = Math.max(S.progress.stars[key] || 0, stars);
     S.progress.unlocked = Math.max(S.progress.unlocked, Math.min(window.LEVELS.length, S.levelIndex + 2));
     saveProgress();
@@ -1383,6 +1407,11 @@
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = '#000';
     g.fillRect(0, 0, VIEW_W, VIEW_H);
+    if (S.isTouch && window.innerHeight > window.innerWidth * 1.1) {
+      text('기기를 가로로 돌려 주세요', VIEW_W / 2, VIEW_H / 2 - 20, 40, [255, 255, 255], 'center', 1, 'bold');
+      text('메아리 도둑은 가로 화면에서 플레이합니다', VIEW_W / 2, VIEW_H / 2 + 40, 22, COLORS.player, 'center', 0.8);
+      return;
+    }
     if (S.screen === 'title') { renderTitle(); return; }
     if (S.screen === 'settings') { renderTitleRings(); renderPaused(); return; }
     if (S.screen === 'end') { renderTitleRings(); renderEnd(); return; }
@@ -1562,8 +1591,9 @@
     }
     for (const e of S.exits) {
       const open = S.treasures.every((t) => t.taken) && !e.sealed;
-      const a = Math.max(seenAlpha(e, 2.4), e.known ? 0.25 : 0, open ? 0.6 : 0, e.sealed ? 0.5 : 0);
+      const a = Math.max(seenAlpha(e, 2.4), e.known ? 0.25 : 0, open ? 0.6 : 0);
       if (e.sealed) {
+        if (a <= 0) continue;
         g.strokeStyle = rgba(COLORS.guard, a);
         g.lineWidth = 2.5;
         g.beginPath();
@@ -1829,8 +1859,8 @@
       g.strokeRect(5, HUD_H + 5, VIEW_W - 10, VIEW_H - HUD_H - 10);
     }
     renderCues();
-    renderCaptions();
-    if (S.tip && S.time - S.tip.t < 6) {
+    if (S.screen === 'play') renderCaptions();
+    if (S.screen === 'play' && S.tip && S.time - S.tip.t < 6) {
       const a = Math.min(1, (6 - (S.time - S.tip.t)) / 0.8, (S.time - S.tip.t) / 0.3);
       g.font = '15px "Noto Sans KR", system-ui, sans-serif';
       const w = g.measureText(S.tip.text).width + 36;
@@ -1843,7 +1873,7 @@
     }
     if (S.isTouch && S.screen === 'play') renderTouchControls();
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, HUD_H + 34, 19, [255, 255, 255], 'center', Math.min(1, S.msgT));
-    if (S.screen === 'play' && S.levelTime < 9 && L.hint) {
+    if (S.screen === 'play' && S.levelTime < 9 && L.hint && !(S.tip && S.time - S.tip.t < 6)) {
       text(S.isTouch ? L.hint.replace('Space로', '박수 버튼으로').replace('Shift로', '조이스틱을 살짝 기울여').replace('클릭해서', '돌 버튼을 누르고 탭해서') : L.hint, VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85);
     }
     if (S.screen === 'play' && !S.isTouch) text('Esc 메뉴·설정 · R 재시작 · M 소리', VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
@@ -1900,8 +1930,8 @@
   function touchLayout() {
     return {
       clap: { x: VIEW_W - 85, y: VIEW_H - 95, r: 52 },
-      stone: { x: VIEW_W - 200, y: VIEW_H - 60, r: 36 },
-      pause: { x: VIEW_W - 40, y: HUD_H + 34, r: 22 },
+      stone: { x: VIEW_W - 85, y: VIEW_H - 215, r: 40 },
+      pause: { x: VIEW_W - 44, y: HUD_H + 40, r: 32 },
     };
   }
 
@@ -1948,9 +1978,9 @@
     text(`LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, COLORS.player, 'center', 0.8);
     text(L.name, VIEW_W / 2, VIEW_H / 2 - 35, 36, [255, 255, 255], 'center', 1, 'bold');
     text(L.hint, VIEW_W / 2, VIEW_H / 2 + 12, 17, [210, 220, 230], 'center', 0.9);
-    text(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
+    if (S.levelIndex > 0) text(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
     const blink = 0.5 + 0.5 * Math.sin(S.time * 4);
-    text('Enter 또는 클릭으로 시작', VIEW_W / 2, VIEW_H / 2 + 80, 15, COLORS.player, 'center', 0.5 + blink * 0.5);
+    text(S.isTouch ? '탭해서 시작' : 'Enter 또는 클릭으로 시작', VIEW_W / 2, VIEW_H / 2 + 80, 15, COLORS.player, 'center', 0.5 + blink * 0.5);
   }
 
   function renderCaught() {
@@ -1993,7 +2023,8 @@
     if (st.masked) text(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
     text(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
-    text(last ? 'Enter: 엔딩    R: 다시' : 'Enter: 다음 레벨    R: 다시    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
+    if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + 142, 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
+    text(S.isTouch ? (last ? '탭: 엔딩' : '탭: 다음 레벨') : last ? 'Enter: 엔딩    R: 다시    C: 결과 복사' : 'Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
   }
 
   function menuItems() {
@@ -2002,6 +2033,8 @@
     if (inGame) items.push({ label: '계속하기', act: () => setScreen('play') });
     if (inGame) items.push({ label: '다시 시작', act: () => startLevel(S.levelIndex, true) });
     items.push({ label: `볼륨  ${Math.round(SETTINGS.volume * 100)}%`, adj: (d) => { SETTINGS.volume = clamp(Math.round((SETTINGS.volume + d * 0.1) * 10) / 10, 0, 1); Sfx.setVolume(SETTINGS.volume); } });
+    items.push({ label: `배경음  ${Math.round(SETTINGS.amb * 100)}%`, adj: (d) => { SETTINGS.amb = clamp(Math.round((SETTINGS.amb + d * 0.1) * 10) / 10, 0, 1); Sfx.setAmbVolume(SETTINGS.amb); } });
+    items.push({ label: '소리 테스트 (왼쪽 → 오른쪽)', act: () => Sfx.stereoTest() });
     items.push({ label: `소리 자막  ${SETTINGS.captions ? '켬' : '끔'}`, adj: () => { SETTINGS.captions = !SETTINGS.captions; } });
     items.push({ label: `고대비  ${SETTINGS.contrast ? '켬' : '끔'}`, adj: () => { SETTINGS.contrast = !SETTINGS.contrast; } });
     items.push({ label: `화면 흔들림  ${SETTINGS.shake ? '켬' : '끔'}`, adj: () => { SETTINGS.shake = !SETTINGS.shake; } });
@@ -2014,7 +2047,7 @@
   function allCleared() { return S.progress.unlocked >= window.LEVELS.length && S.progress.stars[String(window.LEVELS.length - 1)] > 0; }
 
   function menuRect(i, n) {
-    const h = 34, top = VIEW_H / 2 - (n * h) / 2 + 20;
+    const h = n > 10 ? 30 : 34, top = VIEW_H / 2 - (n * h) / 2 + 20;
     return { x: VIEW_W / 2 - 170, y: top + i * h - h / 2, w: 340, h };
   }
 
@@ -2045,7 +2078,7 @@
 
   function renderPaused() {
     const items = menuItems();
-    panel(items.length * 34 + 120);
+    panel(Math.min(VIEW_H - HUD_H, items.length * 34 + 120));
     text(S.screen === 'paused' ? '일시정지' : '설정', VIEW_W / 2, VIEW_H / 2 - (items.length * 34) / 2 - 30, 30, [255, 255, 255], 'center', 1, 'bold');
     items.forEach((it, i) => {
       const r = menuRect(i, items.length);
@@ -2056,7 +2089,7 @@
       }
       text((sel ? '▸ ' : '') + it.label + (it.adj && sel ? '   ◂ ▸' : ''), VIEW_W / 2, r.y + r.h / 2, 16, sel ? [255, 255, 255] : [180, 190, 200], 'center', 1, sel ? 'bold' : '');
     });
-    text('↑↓ 선택 · ←→ 변경 · Enter 확인 · Esc 닫기', VIEW_W / 2, VIEW_H / 2 + (items.length * 34) / 2 + 45, 13, [150, 160, 170], 'center', 0.7);
+    text(S.isTouch ? '항목을 탭 · 값은 왼쪽/오른쪽 절반을 탭해 변경' : '↑↓ 선택 · ←→ 변경 · Enter 확인 · Esc 닫기', VIEW_W / 2, VIEW_H / 2 + (items.length * 34) / 2 + 45, 13, [150, 160, 170], 'center', 0.7);
   }
 
   const ENDING = [
@@ -2067,23 +2100,60 @@
     '어둠은 당신의 적이 아니었다. 어둠은 당신의 지도였다.',
   ];
 
+  // 엔딩: 마지막 메아리가 지금까지 턴 금고들의 지도를 차례로 그린다
+  function renderMapMontage(t) {
+    const L = window.LEVELS;
+    const cw = 118, ch = 70, gap = 12;
+    const x0 = VIEW_W / 2 - (L.length * cw + (L.length - 1) * gap) / 2;
+    L.forEach((lv, i) => {
+      const lt = t - 0.6 - i * 0.35;
+      if (lt <= 0) return;
+      const H = lv.map.length, W = Math.max(...lv.map.map((r) => r.length));
+      const sc = Math.min(cw / W, ch / H);
+      const ox = x0 + i * (cw + gap) + (cw - W * sc) / 2, oy = 90 + (ch - H * sc) / 2;
+      const isW = (x, y) => y < 0 || y >= H || x < 0 || x >= W || (lv.map[y][x] || '#') === '#';
+      const cx = W / 2, cy = H / 2, R2 = lt * 30; // 퍼져 나가는 메아리 반경(타일 단위)
+      g.strokeStyle = rgba(COLORS.player, 0.75);
+      g.lineWidth = 1;
+      g.beginPath();
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (!isW(x, y) || Math.hypot(x - cx, y - cy) > R2) continue;
+        if (!isW(x, y - 1)) { g.moveTo(ox + x * sc, oy + y * sc); g.lineTo(ox + (x + 1) * sc, oy + y * sc); }
+        if (!isW(x, y + 1)) { g.moveTo(ox + x * sc, oy + (y + 1) * sc); g.lineTo(ox + (x + 1) * sc, oy + (y + 1) * sc); }
+        if (!isW(x - 1, y)) { g.moveTo(ox + x * sc, oy + y * sc); g.lineTo(ox + x * sc, oy + (y + 1) * sc); }
+        if (!isW(x + 1, y)) { g.moveTo(ox + (x + 1) * sc, oy + y * sc); g.lineTo(ox + (x + 1) * sc, oy + (y + 1) * sc); }
+      }
+      g.stroke();
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if ((lv.map[y][x] || '') !== '$' || Math.hypot(x - cx, y - cy) > R2) continue;
+        g.fillStyle = rgba(COLORS.treasure, 0.9);
+        g.fillRect(ox + x * sc, oy + y * sc, Math.max(2, sc), Math.max(2, sc));
+      }
+      text(lv.name, ox + (W * sc) / 2, 90 + ch + 14, 11, [170, 180, 190], 'center', clamp(lt, 0, 0.8));
+    });
+  }
+
   function renderEnd() {
     const t = S.screenT;
-    let total = 0, noise = 0, time = 0;
-    for (let i = 0; i < window.LEVELS.length; i++) {
-      total += S.progress.stars[String(i)] || 0;
-      const b = S.progress.best[String(i)];
-      if (b) { noise += b.noise; time += b.time; }
+    const n = window.LEVELS.length;
+    const pre = SETTINGS.hard ? 'h' : '';
+    let total = 0, time = 0, clean = 0;
+    for (let i = 0; i < n; i++) {
+      total += S.progress.stars[pre + i] || 0;
+      const b = S.progress.best[pre + i];
+      if (b) { time += b.bestTime ?? b.time; if (b.clean) clean++; }
     }
     g.fillStyle = 'rgba(0,0,0,0.6)';
     g.fillRect(0, 0, VIEW_W, VIEW_H);
-    text('모든 금고를 털었다', VIEW_W / 2, 90, 40, COLORS.treasure, 'center', clamp(t / 1, 0, 1), 'bold');
-    ENDING.forEach((line, i) => text(line, VIEW_W / 2, 160 + i * 34, 17, [225, 230, 235], 'center', clamp((t - 1 - i * 1.4) / 1, 0, 1)));
-    const st = clamp((t - 1 - ENDING.length * 1.4) / 1, 0, 1);
-    text(`모은 별 ${total} / ${window.LEVELS.length * 3}   ·   최저 소음 합계 ${Math.round(noise)}   ·   기록 시간 합계 ${time.toFixed(1)}초`, VIEW_W / 2, 360, 16, COLORS.treasure, 'center', st);
-    text(total >= window.LEVELS.length * 3 ? '완벽한 도둑. 하드 모드에 도전해 보세요 (설정).' : '하드 모드가 열렸습니다 (설정). 별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', VIEW_W / 2, 392, 14, [190, 200, 210], 'center', st);
-    text('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', VIEW_W / 2, 470, 12, [150, 160, 170], 'center', st * 0.8);
-    text('Enter: 타이틀로', VIEW_W / 2, 530, 15, COLORS.player, 'center', st * 0.9);
+    text('모든 금고를 털었다', VIEW_W / 2, 50, 36, COLORS.treasure, 'center', clamp(t / 1, 0, 1), 'bold');
+    renderMapMontage(t);
+    const t2 = t - 3;
+    ENDING.forEach((line, i) => text(line, VIEW_W / 2, 230 + i * 30, 16, [225, 230, 235], 'center', clamp((t2 - i * 1.2) / 1, 0, 1)));
+    const st = clamp((t2 - ENDING.length * 1.2) / 1, 0, 1);
+    text(`별 ${total} / ${n * 3}   ·   발각 없이 턴 금고 ${clean} / ${n}   ·   최단 기록 합계 ${time.toFixed(1)}초`, VIEW_W / 2, 400, 16, COLORS.treasure, 'center', st);
+    text(total >= n * 3 ? '완벽한 도둑. 하드 모드에 도전해 보세요 (설정).' : '하드 모드가 열렸습니다 (설정). 별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', VIEW_W / 2, 430, 14, [190, 200, 210], 'center', st);
+    text('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', VIEW_W / 2, 490, 12, [150, 160, 170], 'center', st * 0.8);
+    text(S.isTouch ? '탭: 타이틀로' : 'Enter: 타이틀로', VIEW_W / 2, 540, 15, COLORS.player, 'center', st * 0.9);
   }
 
   function levelButtonRect(i, n) {
@@ -2118,8 +2188,10 @@
       g.strokeRect(b.x, b.y, b.w, b.h);
       text(open ? `${i + 1}` : '잠김', b.x + b.w / 2, b.y + 18, open ? 18 : 13, open ? [255, 255, 255] : [120, 120, 120], 'center', 1, 'bold');
       if (open) text(window.LEVELS[i].name, b.x + b.w / 2, b.y + 36, 11, [180, 190, 200], 'center', 0.8);
-      const st = S.progress.stars[String(i)] || 0;
-      if (open) text('★'.repeat(st) + '☆'.repeat(3 - st), b.x + b.w / 2, b.y + 50, 11, COLORS.treasure, 'center', 0.85);
+      const st = S.progress.stars[(SETTINGS.hard ? 'h' : '') + String(i)] || 0;
+      if (open) text('★'.repeat(st) + '☆'.repeat(3 - st), b.x + b.w / 2, b.y + 50, 11, SETTINGS.hard ? COLORS.guard : COLORS.treasure, 'center', 0.85);
+      const best = S.progress.best[(SETTINGS.hard ? 'h' : '') + String(i)];
+      if (open && best) text(`${(best.bestTime ?? best.time).toFixed(1)}s`, b.x + b.w / 2, b.y + b.h + 12, 10, [150, 160, 170], 'center', 0.7);
     }
     const blink = 0.5 + 0.5 * Math.sin(performance.now() / 300);
     text(S.isTouch ? '탭으로 레벨 선택 · 가로 화면 권장' : 'Enter로 시작 · 숫자키/클릭으로 레벨 선택 · O 설정', VIEW_W / 2, 510, 15, COLORS.player, 'center', 0.4 + blink * 0.5);
