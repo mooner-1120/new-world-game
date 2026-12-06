@@ -296,6 +296,7 @@
     if (s === 'title') { S.challenge = null; S.daily = null; S.msgT = 0; applyDifficulty(); }
     if (s === 'paused' || s === 'settings') S.menuIndex = 0;
     S.screen = s;
+    S.soundMap = false;
     S.screenT = 0;
   }
 
@@ -331,6 +332,7 @@
     S.ghostT = 0;
     S.ghostReplay = null;
     S.runPath = [];
+    S.soundLog = []; // 소리 지도: 이번 판에 낸 소리 {x, y, r, k, h(들킴), m(종소리에 묻힘), t}
     S.decoys = [];
     const waypoints = {};
     for (let y = 0; y < H; y++) {
@@ -566,6 +568,7 @@
       const heard = hearSound(x, y, radius, opts.source, opts.sound, opts.target);
       if (kind === 'player' || kind === 'stone') {
         S.lastNoise = { r: radius, t: S.time, heard: heard > 0 };
+        if (S.soundLog && S.soundLog.length < 2000) S.soundLog.push({ x, y, r: radius, k: opts.sound, h: heard > 0, m: S.maskT > 0, t: S.levelTime });
         if (heard && kind === 'player') S.player.heardT = S.time;
       }
     }
@@ -724,6 +727,7 @@
     if (isPortrait()) return;
     for (const t of e.changedTouches) {
       const m = touchPt(t);
+      if (S.screen === 'win' && S.soundMap) { S.soundMap = false; return; }
       if (S.screen === 'win' || S.screen === 'caught') {
         const hit = resultButtons().find((b) => m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h);
         if (hit) { if (S.screenT > 0.8) hit.act(); return; }
@@ -805,6 +809,8 @@
         else if (code === 'Escape') setScreen('title');
         break;
       case 'win':
+        if (S.soundMap) { S.soundMap = false; break; }
+        if (code === 'KeyV') { S.soundMap = true; break; }
         if (code === 'KeyC') { copyResult(); break; }
         if (!inputReady()) break;
         if (code === 'Enter' || code === 'Space') advanceScreen();
@@ -1027,6 +1033,7 @@
       S.knownGravel.set(cp.knownGravel);
       S.levelTime = cp.time;
       S.runPath = (cp.path || []).slice();
+      S.soundLog = S.soundLog.filter((e) => e.t <= cp.time);
       S.checkpoint = cp;
       // 체크포인트 근처 경비원은 순찰 다음 지점에서 시작하도록 밀어낸다
       for (const gd of S.guards) {
@@ -1799,6 +1806,7 @@
     renderHUD();
     if (S.screen === 'intro') renderIntro();
     else if (S.screen === 'caught') { renderCaught(); if (S.screenT > 0.6) renderResultButtons(); }
+    else if (S.screen === 'win' && S.soundMap) renderSoundMap();
     else if (S.screen === 'win') { renderWin(); renderResultButtons(); }
     else if (S.screen === 'paused') renderPaused();
   }
@@ -2455,14 +2463,14 @@
     if (!S.isTouch) return [];
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     if (S.daily && S.screen === 'win') {
-      const list2 = [[tr('다시', 'Replay'), () => startLevel(S.levelIndex, true)], [tr('결과 복사', 'Copy'), copyResult], S.daily.trial ? [trialNextLabel(false), startFromTrial] : [tr('타이틀', 'Title'), () => setScreen('title')]];
-      const w = 150, gap = 14, x0 = VIEW_W / 2 - (list2.length * w + (list2.length - 1) * gap) / 2;
+      const list2 = [[tr('다시', 'Replay'), () => startLevel(S.levelIndex, true)], [tr('소리 지도', 'Sound map'), () => { S.soundMap = true; }], [tr('결과 복사', 'Copy'), copyResult], S.daily.trial ? [trialNextLabel(false), startFromTrial] : [tr('타이틀', 'Title'), () => setScreen('title')]];
+      const w = 150, gap = 12, x0 = VIEW_W / 2 - (list2.length * w + (list2.length - 1) * gap) / 2;
       return list2.map(([label, act], i) => ({ label, act, x: x0 + i * (w + gap), y: VIEW_H / 2 + 104, w, h: 46 }));
     }
     const list = S.screen === 'win'
-      ? [[tr('다시', 'Replay'), () => startLevel(S.levelIndex, true)], [tr('결과 복사', 'Copy'), copyResult], [tr('타이틀', 'Title'), () => setScreen('title')], [last ? tr('엔딩', 'Ending') : tr('다음 ▸', 'Next ▸'), advanceScreen]]
+      ? [[tr('다시', 'Replay'), () => startLevel(S.levelIndex, true)], [tr('소리 지도', 'Sound map'), () => { S.soundMap = true; }], [tr('결과 복사', 'Copy'), copyResult], [tr('타이틀', 'Title'), () => setScreen('title')], [last ? tr('엔딩', 'Ending') : tr('다음 ▸', 'Next ▸'), advanceScreen]]
       : [[tr('재시도', 'Retry'), retry], [tr('처음부터', 'Restart'), () => startLevel(S.levelIndex, true)], [tr('타이틀', 'Title'), () => setScreen('title')]];
-    const w = 150, h = 46, gap = 14;
+    const w = list.length > 4 ? 140 : 150, h = 46, gap = list.length > 4 ? 10 : 14;
     const y = S.screen === 'win' ? VIEW_H / 2 + 104 : caughtPanelY() + 30;
     const x0 = VIEW_W / 2 - (list.length * w + (list.length - 1) * gap) / 2;
     return list.map(([label, act], i) => ({ label, act, x: x0 + i * (w + gap), y, w, h }));
@@ -2502,8 +2510,8 @@
     text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}`), VIEW_W / 2, VIEW_H / 2 + (st.masked ? 90 : 85), 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + (S.isTouch ? 164 : 142), 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
-    if (!S.isTouch && S.daily) text(S.daily.trial ? trialNextLabel(true) + tr('    R: 다시    C: 결과 복사', '    R: replay    C: copy result') : tr('Enter: 타이틀    R: 다시    C: 결과 복사', 'Enter: title    R: replay    C: copy result'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
-    else if (!S.isTouch) text(last ? tr('Enter: 엔딩    R: 다시    C: 결과 복사', 'Enter: ending    R: replay    C: copy result') : tr('Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', 'Enter: next level    R: replay    C: copy result    Esc: title'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
+    if (!S.isTouch && S.daily) text(S.daily.trial ? trialNextLabel(true) + tr('    R: 다시    V: 소리 지도    C: 결과 복사', '    R: replay    V: sound map    C: copy result') : tr('Enter: 타이틀    R: 다시    V: 소리 지도    C: 결과 복사', 'Enter: title    R: replay    V: sound map    C: copy result'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
+    else if (!S.isTouch) text(last ? tr('Enter: 엔딩    R: 다시    V: 소리 지도    C: 결과 복사', 'Enter: ending    R: replay    V: sound map    C: copy result') : tr('Enter: 다음 레벨    R: 다시    V: 소리 지도    C: 결과 복사    Esc: 타이틀', 'Enter: next level    R: replay    V: sound map    C: copy    Esc: title'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
   }
 
   function menuItems() {
@@ -2580,6 +2588,56 @@
     'Where there is no light, you find the way by making a sound — and listening for what comes back.',
     'The dark was never your enemy. The dark was your map.',
   ];
+  // 소리 지도: 이번 판의 동선과 낸 소리를 한 장에. 소음 목표를 어디서 넘겼는지 보인다
+  function renderSoundMap() {
+    g.fillStyle = 'rgba(2,6,9,0.96)';
+    g.fillRect(0, HUD_H, VIEW_W, VIEW_H - HUD_H);
+    const top = HUD_H + 44, bottom = VIEW_H - 52;
+    const sc = Math.min((VIEW_W - 40) / (S.W * TILE), (bottom - top) / (S.H * TILE));
+    const ox = (VIEW_W - S.W * TILE * sc) / 2, oy = top + (bottom - top - S.H * TILE * sc) / 2;
+    const X = (x) => ox + x * sc, Y = (y) => oy + y * sc;
+    const T = TILE * sc;
+    for (let ty = 0; ty < S.H; ty++) for (let tx = 0; tx < S.W; tx++) {
+      const v = S.grid[ty * S.W + tx];
+      if (v === 1) { g.fillStyle = 'rgba(80,240,255,0.10)'; g.fillRect(X(tx * TILE), Y(ty * TILE), T + 0.5, T + 0.5); }
+      else if (v === 2) { g.fillStyle = rgba(COLORS.gravel, 0.18); g.fillRect(X(tx * TILE), Y(ty * TILE), T, T); }
+      else if (v === 3) { g.fillStyle = rgba(COLORS.curtain, 0.22); g.fillRect(X(tx * TILE), Y(ty * TILE), T, T); }
+    }
+    g.save();
+    g.beginPath(); g.rect(0, top - 6, VIEW_W, bottom - top + 12); g.clip();
+    const log = S.soundLog || [];
+    // 소리 원: 묻힌 소리(종) → 들리지 않은 소리 → 들킨 소리 순으로 위에 쌓는다
+    const pass = (filter, col, a) => {
+      for (const e of log) {
+        if (!filter(e)) continue;
+        g.strokeStyle = rgba(col, a);
+        g.lineWidth = e.r >= 150 ? 1.5 : 1;
+        g.beginPath(); g.arc(X(e.x), Y(e.y), Math.max(1.5, e.r * sc), 0, Math.PI * 2); g.stroke();
+      }
+    };
+    pass((e) => e.m, COLORS.bell, 0.25);
+    pass((e) => !e.m && !e.h, COLORS.player, 0.18);
+    pass((e) => !e.m && e.h, COLORS.guard, 0.6);
+    // 동선
+    const P = S.runPath || [];
+    if (P.length > 1) {
+      g.strokeStyle = rgba(COLORS.player, 0.85);
+      g.lineWidth = 2;
+      g.beginPath();
+      P.forEach(([x, y], i) => { if (i && Math.hypot(x - P[i - 1][0], y - P[i - 1][1]) > 120) g.moveTo(X(x), Y(y)); else if (i) g.lineTo(X(x), Y(y)); else g.moveTo(X(x), Y(y)); });
+      g.stroke();
+    }
+    for (const t of S.treasures) { g.fillStyle = rgba(COLORS.treasure, 0.9); g.fillRect(X(t.x) - 3, Y(t.y) - 3, 6, 6); }
+    for (const e of S.exits) { g.strokeStyle = rgba(e.sealed ? COLORS.guard : COLORS.exit, 0.9); g.lineWidth = 1.5; g.strokeRect(X(e.x) - 5, Y(e.y) - 5, 10, 10); }
+    for (const e of log) if (e.h && !e.m) text('?', X(e.x), Y(e.y) - 2, 12, COLORS.guard, 'center', 0.95, 'bold');
+    g.restore();
+    const heard = log.filter((e) => e.h && !e.m).length;
+    const loud = log.filter((e) => e.r >= 150).length;
+    text(tr(`소리 지도 — ${lvName(S.level)}`, `Sound map — ${lvName(S.level)}`), VIEW_W / 2, HUD_H + 18, 18, [230, 250, 255], 'center', 1, 'bold');
+    text(tr(`큰 소리 ${loud}번 · 경비원이 들은 소리 ${heard}번 · 소음 ${Math.round(S.stats.noise)} / 목표 ${S.noisePar}`, `Loud sounds ${loud} · heard by guards ${heard} · noise ${Math.round(S.stats.noise)} / target ${S.noisePar}`), VIEW_W / 2, VIEW_H - 34, 14, S.stats.noise <= S.noisePar ? COLORS.exit : COLORS.guard, 'center', 0.9);
+    text(tr('청록: 들리지 않은 소리 · 붉은 ?: 경비원이 들은 소리 · 미색: 종소리에 묻힘    아무 키나 눌러 닫기', 'Cyan: unheard · red ?: heard by a guard · cream: masked by the bell    press any key to close'), VIEW_W / 2, VIEW_H - 14, 12, [170, 180, 190], 'center', 0.8, '', VIEW_W - 20);
+  }
+
   function ghostNote(st) {
     if (st.ghostDiff == null) return '';
     const d = Math.abs(st.ghostDiff).toFixed(1);
