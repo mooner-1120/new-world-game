@@ -91,6 +91,11 @@ window.Sfx = (() => {
     locked() { tone(200, 0.2, 0.1, 'square'); },
     echo(delay, vol) { setTimeout(() => { noise(0.22, 1400, 1.2, 0.9 * vol); noise(0.4, 700, 2, 0.25 * vol); }, Math.max(30, delay * 1000)); },
     gravel(soft) { noise(soft ? 0.09 : 0.14, 2600, 0.6, soft ? 0.18 : 0.4); noise(0.06, 900, 1, soft ? 0.08 : 0.2); },
+    bell(vol, pan) {
+      [[220, 3.2, 0.22], [440, 2.6, 0.12], [554, 2.2, 0.06], [880, 1.6, 0.04]].forEach(([f, d, v]) => tone(f, d, v * vol, 'sine', pan));
+      noise(0.08, 3000, 2, 0.15 * vol, pan);
+    },
+    siren() { tone(600, 0.45, 0.08, 'sawtooth', 0, 900); setTimeout(() => tone(900, 0.45, 0.08, 'sawtooth', 0, 600), 450); },
     heart(vol) { tone(60, 0.14, 0.25 * vol, 'sine', 0, 45); setTimeout(() => tone(55, 0.12, 0.18 * vol, 'sine', 0, 40), 160); },
   };
 })();

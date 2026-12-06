@@ -12,7 +12,7 @@ ctx.window.LEVELS.forEach((L, li) => {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const c = at(x, y);
     if (c === 'P') start = [x, y];
-    else if ('$E*'.includes(c) || (c >= 'a' && c <= 'z')) targets.push([x, y, c]);
+    else if ('$E*B'.includes(c) || (c >= 'a' && c <= 'z')) targets.push([x, y, c]);
   }
   const seen = new Set([start.join()]); const q = [start];
   while (q.length) { const [x, y] = q.shift(); for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) { const k = [x+dx, y+dy]; if (at(...k) !== '#' && !seen.has(k.join())) { seen.add(k.join()); q.push(k); } } }

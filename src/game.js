@@ -19,6 +19,8 @@
     exit: [90, 255, 140],
     stone: [200, 200, 255],
     gravel: [190, 175, 150],
+    curtain: [190, 120, 255],
+    bell: [255, 235, 190],
   };
 
   const TUNING = {
@@ -26,7 +28,7 @@
     sneakSpeed: 42,
     walkStepEvery: 0.42,
     sneakStepEvery: 0.6,
-    walkStepR: 48,
+    walkStepR: 60,
     sneakStepR: 18,
     gravelWalkR: 150,
     gravelSneakR: 70,
@@ -41,16 +43,21 @@
     guardChaseSpeed: 80,
     guardStepEvery: 0.55,
     guardStepR: 70,
-    guardShoutR: 340,
+    guardShoutR: 380,
     visionRange: 140,
     visionHalfAngle: 0.78,
     nearSense: 30,
-    catchDist: 18,
+    catchDist: 14,
     loseSight: 1.8,
     occludedHearing: 0.5,
     humEvery: 2.4,
     humR: 40,
     memoryAlpha: 0.3,
+    bellR: 560,
+    bellMask: 2.2,
+    breathEvery: 1.1,
+    breathR: 40,
+    alarmEvery: 5,
   };
 
   // ---------- 유틸 ----------
@@ -64,7 +71,7 @@
   };
   const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${clamp(a, 0, 1).toFixed(3)})`;
   const FACE_DIR = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
-  const SOUND_NAME = { step: '발소리', clap: '박수 소리', stone: '돌 소리', gravel: '자갈 밟는 소리', shout: '동료의 외침' };
+  const SOUND_NAME = { step: '발소리', clap: '박수 소리', stone: '돌 소리', gravel: '자갈 밟는 소리', shout: '동료의 외침', alarm: '경보' };
 
   // ---------- 캔버스 ----------
   const canvas = document.getElementById('game');
@@ -86,7 +93,7 @@
     screenT: 0,
     levelIndex: 0,
     level: null,
-    grid: null, // 0 바닥, 1 벽, 2 자갈
+    grid: null, // 0 바닥, 1 벽, 2 자갈, 3 커튼
     W: 0,
     H: 0,
     player: null,
@@ -97,7 +104,7 @@
     pulses: [],
     stones: [],
     known: null, // 벽 면 기억: (타일*4 + 면) → 0..1
-    knownGravel: null,
+    knownGravel: null, // 기억된 특수 바닥(자갈/커튼)
     time: 0,
     levelTime: 0,
     cam: { x: 0, y: 0 },
@@ -113,6 +120,12 @@
     caughtInfo: null,
     heartT: 0,
     noisePar: 0,
+    cues: [],
+    bell: null,
+    maskT: 0,
+    alarm: false,
+    alarmT: 0,
+    graceT: 0,
   };
 
   function loadProgress() {
@@ -147,6 +160,12 @@
     S.pulses = [];
     S.stones = [];
     S.exit = null;
+    S.bell = null;
+    S.cues = [];
+    S.maskT = 0;
+    S.alarm = false;
+    S.alarmT = 0;
+    S.graceT = 0;
     const waypoints = {};
     for (let y = 0; y < H; y++) {
       const row = L.map[y];
@@ -154,10 +173,11 @@
         const ch = x < row.length ? row[x] : '#';
         const cx = x * TILE + TILE / 2;
         const cy = y * TILE + TILE / 2;
-        S.grid[y * W + x] = ch === '#' ? 1 : ch === ',' ? 2 : 0;
+        S.grid[y * W + x] = ch === '#' ? 1 : ch === ',' ? 2 : ch === '%' ? 3 : 0;
         if (ch === 'P') S.player = makePlayer(cx, cy, L.stones || 0);
         else if (ch === '$') S.treasures.push({ x: cx, y: cy, taken: false, humT: Math.random() * 2, seenT: -99, known: false });
         else if (ch === 'E') S.exit = { x: cx, y: cy, humT: 0.5, seenT: -99, known: false };
+        else if (ch === 'B') S.bell = { x: cx, y: cy, t: L.bell || 9, every: L.bell || 9, seenT: -99, known: true };
         else if (ch === '*') S.pickups.push({ x: cx, y: cy, taken: false, seenT: -99, known: false });
         else if (ch >= 'a' && ch <= 'z') waypoints[ch] = { tx: x, ty: y };
       }
@@ -172,7 +192,7 @@
     }
     S.levelTime = 0;
     S.clapCd = 0;
-    S.stats = { claps: 0, stonesThrown: 0, noise: 0, spotted: 0 };
+    S.stats = { claps: 0, stonesThrown: 0, noise: 0, spotted: 0, retries: 0 };
     S.msg = '';
     S.msgT = 0;
     S.shake = 0;
@@ -183,7 +203,7 @@
   }
 
   function makePlayer(x, y, stones) {
-    return { x, y, stones, stepT: 0, moving: false, sneaking: false, facing: 0, treasure: 0, heardT: -99 };
+    return { x, y, stones, stepT: 0, moving: false, sneaking: false, facing: 0, treasure: 0, heardT: -99, vx: 0, vy: 0, breathT: 0, hidden: false };
   }
 
   function makeGuard(pts) {
@@ -208,30 +228,42 @@
       iconT: -99,
       lookT: 0,
       heardKind: null,
+      heardT: -99,
+      suspStart: -99,
+      predicted: false,
+      lastVel: { x: 0, y: 0 },
     };
   }
 
   // 레벨 소음 목표치: 보물들을 거쳐 출구까지의 최단 경로를 걸을 때 소음의 일부 + 박수 몇 번
   function computeNoisePar() {
-    const pts = [S.player, ...S.treasures, S.exit].filter(Boolean);
     let len = 0;
-    let cur = pts[0];
-    const rest = S.treasures.slice();
-    while (rest.length) {
-      let bi = 0, bd = Infinity;
-      rest.forEach((t, i) => { const d = findPath(cur.x, cur.y, t.x, t.y).length; if (d < bd) { bd = d; bi = i; } });
-      len += bd;
-      cur = rest.splice(bi, 1)[0];
+    let gravel = 0;
+    let cur = S.player;
+    const count = (path) => { len += path.length; for (const q of path) if (isGravelAt(q.x, q.y)) gravel++; };
+    const rest2 = S.treasures.slice();
+    while (rest2.length) {
+      let bi = 0, bp = null;
+      rest2.forEach((t, i) => { const pth = findPath(cur.x, cur.y, t.x, t.y); if (!bp || pth.length < bp.length) { bp = pth; bi = i; } });
+      count(bp);
+      cur = rest2.splice(bi, 1)[0];
     }
-    if (S.exit) len += findPath(cur.x, cur.y, S.exit.x, S.exit.y).length;
+    if (S.exit) count(findPath(cur.x, cur.y, S.exit.x, S.exit.y));
     const walkNoisePerTile = (TILE / TUNING.walkSpeed) / TUNING.walkStepEvery * TUNING.walkStepR;
-    return Math.round((len * walkNoisePerTile * 0.75 + TUNING.clapR * (2 + S.treasures.length)) / 50) * 50;
+    const gravelNoisePerTile = (TILE / TUNING.sneakSpeed) / TUNING.sneakStepEvery * TUNING.gravelSneakR;
+    const base = (len - gravel) * walkNoisePerTile * 0.7 + gravel * gravelNoisePerTile + TUNING.clapR * (3 + S.treasures.length) + (S.level.parBonus || 0);
+    return Math.round(base / 50) * 50;
   }
 
   // ---------- 격자 ----------
   function isWall(tx, ty) {
     if (tx < 0 || ty < 0 || tx >= S.W || ty >= S.H) return true;
     return S.grid[ty * S.W + tx] === 1;
+  }
+  function tileAt(px, py) {
+    const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
+    if (tx < 0 || ty < 0 || tx >= S.W || ty >= S.H) return 1;
+    return S.grid[ty * S.W + tx];
   }
   function isGravelAt(px, py) {
     const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
@@ -361,8 +393,18 @@
         if (heard && kind === 'player') S.player.heardT = S.time;
       }
     }
-    if (kind === 'player' || kind === 'stone') S.stats.noise += radius;
+    if (kind === 'player' && !opts.quiet) S.stats.noise += radius;
+    if (opts.cue) addCue(x, y, p.color, opts.cue);
     return p;
+  }
+
+  // 화면 밖 소리의 방향 표시
+  function addCue(x, y, color, maxD) {
+    const sx = (x - S.cam.x) * ZOOM, sy = (y - S.cam.y) * ZOOM + HUD_H;
+    if (sx > 0 && sx < VIEW_W && sy > HUD_H && sy < VIEW_H) return;
+    const d = dist(x, y, S.player.x, S.player.y);
+    if (d > maxD) return;
+    S.cues.push({ x, y, color, t: S.time, k: 1 - d / maxD });
   }
 
   function markGravel(x, y, radius) {
@@ -370,7 +412,7 @@
     const t0y = Math.max(0, Math.floor((y - radius) / TILE)), t1y = Math.min(S.H - 1, Math.floor((y + radius) / TILE));
     for (let ty = t0y; ty <= t1y; ty++) for (let tx = t0x; tx <= t1x; tx++) {
       const k = ty * S.W + tx;
-      if (S.grid[k] !== 2 || S.knownGravel[k]) continue;
+      if ((S.grid[k] !== 2 && S.grid[k] !== 3) || S.knownGravel[k]) continue;
       const cx = tx * TILE + TILE / 2, cy = ty * TILE + TILE / 2;
       if (dist(x, y, cx, cy) <= radius && lineOfSight(x, y, cx, cy)) S.knownGravel[k] = 1;
     }
@@ -411,17 +453,19 @@
   // 경비원이 소리를 듣는다. 들은 경비원 수를 반환
   function hearSound(x, y, radius, source, kind) {
     let count = 0;
+    if (S.maskT > 0 && kind !== 'shout' && kind !== 'alarm') return 0; // 종소리에 묻힘
     for (const gd of S.guards) {
       if (gd === source) continue;
       const d = dist(x, y, gd.x, gd.y);
       if (d > radius) continue;
-      const los = lineOfSight(x, y, gd.x, gd.y);
+      const los = kind === 'shout' || lineOfSight(x, y, gd.x, gd.y);
       const eff = los ? radius : radius * TUNING.occludedHearing;
       if (d > eff) continue;
       count++;
       if (gd.state === 'chase') continue;
       gd.state = 'investigate';
       gd.heardKind = kind;
+      gd.heardT = S.time;
       gd.route = findPath(gd.x, gd.y, x, y);
       gd.lastKnown = { x, y };
       if (gd.icon !== '?' || S.time - gd.iconT > 1) {
@@ -560,6 +604,7 @@
 
   function retry() {
     const cp = S.checkpoint;
+    const prevStats = { ...S.stats };
     loadLevel(S.levelIndex);
     if (cp) {
       const p = S.player;
@@ -569,20 +614,23 @@
       if (S.exit) S.exit.known = cp.knownEnt[2];
       S.known.set(cp.known);
       S.knownGravel.set(cp.knownGravel);
-      S.stats = { ...cp.stats, spotted: cp.stats.spotted };
       S.levelTime = cp.time;
       S.checkpoint = cp;
       // 체크포인트 근처 경비원은 순찰 다음 지점에서 시작하도록 밀어낸다
       for (const gd of S.guards) {
         if (dist(gd.x, gd.y, p.x, p.y) < 160 && gd.path.length > 1) {
-          let best = 0, bd = -1;
-          gd.path.forEach((wp, i) => { const d = dist(wp.tx * TILE + 16, wp.ty * TILE + 16, p.x, p.y); if (d > bd) { bd = d; best = i; } });
+          // 플레이어에게서 160 이상 떨어진 지점 중 가장 가까운 순찰 지점으로
+          let best = 0, bd = Infinity;
+          gd.path.forEach((wp, i) => { const d = dist(wp.tx * TILE + 16, wp.ty * TILE + 16, p.x, p.y); const score = d >= 160 ? d : 1e6 - d; if (score < bd) { bd = score; best = i; } });
           gd.x = gd.path[best].tx * TILE + 16; gd.y = gd.path[best].ty * TILE + 16; gd.pi = best;
         }
       }
       updateCamera(true);
       flash('체크포인트에서 다시 시작');
     }
+    // 발각·소음 기록은 재시작해도 유지된다 (별 평가 공정성)
+    S.stats = { ...prevStats, retries: (prevStats.retries || 0) + 1 };
+    S.graceT = 1.5;
     setScreen('play');
     keys.clear();
   }
@@ -640,7 +688,10 @@
     if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
     p.sneaking = keys.has('ShiftLeft') || keys.has('ShiftRight');
     p.moving = mx !== 0 || my !== 0;
+    const ox = p.x, oy = p.y;
+    p.hidden = tileAt(p.x, p.y) === 3;
     if (p.moving) {
+      p.breathT = 0;
       const len = Math.hypot(mx, my);
       mx /= len; my /= len;
       p.facing = Math.atan2(my, mx);
@@ -652,6 +703,7 @@
         const gravel = isGravelAt(p.x, p.y);
         let r = p.sneaking ? TUNING.sneakStepR : TUNING.walkStepR;
         if (gravel) r = p.sneaking ? TUNING.gravelSneakR : TUNING.gravelWalkR;
+        if (tileAt(p.x, p.y) === 3) r *= 0.5; // 커튼이 소리를 흡수
         emitPulse(p.x, p.y, r, 'player', {
           sound: gravel ? 'gravel' : 'step', fade: 1.0, ringAlpha: gravel ? 0.6 : 0.35,
           wallAlpha: 0.7, reveals: true, remember: true,
@@ -660,7 +712,17 @@
       }
     } else {
       p.stepT = Math.min(p.stepT, 0.12);
+      // 멈춰서 Shift: 숨을 고르며 아주 작은 소리로 주변을 느낀다 (경비원은 못 들음)
+      if (p.sneaking) {
+        p.breathT += dt;
+        if (p.breathT >= TUNING.breathEvery) {
+          p.breathT = 0;
+          emitPulse(p.x, p.y, TUNING.breathR, 'player', { quiet: true, fade: 1.2, ringAlpha: 0.3, wallAlpha: 0.6, reveals: true, remember: true, speed: 120 });
+        }
+      } else p.breathT = 0;
     }
+    p.vx = (p.x - ox) / Math.max(dt, 1e-4);
+    p.vy = (p.y - oy) / Math.max(dt, 1e-4);
 
     for (const t of S.treasures) {
       if (!t.taken && dist(p.x, p.y, t.x, t.y) < 18) {
@@ -670,6 +732,7 @@
         const left = S.treasures.filter((x) => !x.taken).length;
         flash(left ? `보물 획득! 남은 보물 ${left}개 · 체크포인트 저장` : '모든 보물을 훔쳤다! 출구로!');
         saveCheckpoint();
+        if (!left && S.level.alarm) startAlarm();
       }
     }
     for (const s of S.pickups) {
@@ -736,27 +799,33 @@
     gd.lostT = 0;
     gd.seenT = S.time;
     S.stats.spotted++;
+    gd.predicted = false;
+    if (S.time - gd.heardT > 8) gd.heardKind = null;
     Sfx.alert(panFor(gd.x));
     // 동료를 부르는 외침
-    emitPulse(gd.x, gd.y, TUNING.guardShoutR, 'guard', { sound: 'shout', source: gd, fade: 0.8, ringAlpha: 0.7, ringWidth: 3, wallAlpha: 0.25 });
+    emitPulse(gd.x, gd.y, TUNING.guardShoutR, 'guard', { sound: 'shout', source: gd, fade: 1.0, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.35, cue: 900 });
     flash('발각됐다! 시야를 끊고 도망쳐!');
   }
 
   function updateGuards(dt) {
     const p = S.player;
+    if (S.graceT > 0) { S.graceT -= dt; return; }
     for (const gd of S.guards) {
       const d = dist(gd.x, gd.y, p.x, p.y);
       const toP = Math.atan2(p.y - gd.y, p.x - gd.x);
       const inCone = d < TUNING.visionRange && Math.abs(angDiff(gd.dir, toP)) < TUNING.visionHalfAngle;
       const near = d < TUNING.nearSense && (p.moving && !p.sneaking);
-      const sees = (inCone || near) && lineOfSight(gd.x, gd.y, p.x, p.y);
+      const hiddenOk = !p.hidden || d < 20;
+      const sees = (inCone || near) && hiddenOk && lineOfSight(gd.x, gd.y, p.x, p.y);
+      if (sees && gd.suspicion < 0.01) gd.suspStart = S.time;
 
       if (sees) {
         const closeness = 1 - d / TUNING.visionRange;
         const rate = 0.35 + closeness * 1.3 + (p.moving && !p.sneaking ? 0.4 : 0) + (gd.state === 'investigate' || gd.state === 'alert' ? 0.3 : 0);
         gd.suspicion = Math.min(1, gd.suspicion + rate * dt);
         gd.lastKnown = { x: p.x, y: p.y };
-        if (gd.state === 'chase') gd.lostT = 0;
+        gd.lastVel = { x: p.vx, y: p.vy };
+        if (gd.state === 'chase') { gd.lostT = 0; gd.predicted = false; }
         else if (gd.suspicion >= 1) enterChase(gd);
         else if (gd.suspicion > 0.45 && gd.state !== 'alert') {
           gd.state = 'alert';
@@ -775,7 +844,14 @@
         if (sees) gd.route = [{ x: p.x, y: p.y }];
         else {
           gd.lostT += dt;
-          if (!gd.route.length && gd.lastKnown) guardRouteTo(gd, gd.lastKnown.x, gd.lastKnown.y);
+          if (!gd.route.length && gd.lastKnown && !gd.predicted) {
+            // 마지막으로 본 지점에서 달아나던 방향으로 조금 더 간 곳을 추측한다
+            gd.predicted = true;
+            const v = gd.lastVel, sp = Math.hypot(v.x, v.y) || 1;
+            const ang = Math.atan2(v.y, v.x) + (Math.random() - 0.5) * 1.2;
+            const guess = Math.min(castRay(gd.lastKnown.x, gd.lastKnown.y, ang, 70) - 10, 70) * (sp > 5 ? 1 : 0);
+            guardRouteTo(gd, gd.lastKnown.x + Math.cos(ang) * guess, gd.lastKnown.y + Math.sin(ang) * guess);
+          }
           if (gd.lostT > TUNING.loseSight) {
             gd.state = 'look';
             gd.lookT = 3;
@@ -814,7 +890,7 @@
             gd.pi = (gd.pi + 1) % gd.path.length;
             const wp = gd.path[gd.pi];
             guardRouteTo(gd, wp.tx * TILE + TILE / 2, wp.ty * TILE + TILE / 2);
-            gd.wait = 1.0;
+            gd.wait = 0.6 + Math.random() * 1.0;
           }
         }
       } else if (gd.state === 'investigate') {
@@ -850,7 +926,7 @@
           const gravel = isGravelAt(gd.x, gd.y);
           let r = gd.state === 'chase' ? TUNING.guardStepR * 1.3 : TUNING.guardStepR;
           if (gravel) r *= 1.6;
-          emitPulse(gd.x, gd.y, r, 'guard', { fade: 0.7, ringAlpha: 0.45, wallAlpha: 0.3 });
+          emitPulse(gd.x, gd.y, r, 'guard', { fade: 0.8, ringAlpha: 0.75, ringWidth: 2, wallAlpha: 0.45, cue: 640 });
           const v = volFor(gd.x, gd.y);
           if (v > 0) Sfx.guardStep(v, panFor(gd.x));
         }
@@ -859,7 +935,7 @@
         gd.idleT -= dt;
         if (gd.idleT <= 0) {
           gd.idleT = 2.2 + Math.random() * 1.8;
-          emitPulse(gd.x, gd.y, 46, 'guard', { fade: 0.6, ringAlpha: 0.4, wallAlpha: 0.2, speed: 150 });
+          emitPulse(gd.x, gd.y, 46, 'guard', { fade: 0.7, ringAlpha: 0.65, ringWidth: 2, wallAlpha: 0.35, speed: 150, cue: 500 });
           const v = volFor(gd.x, gd.y);
           if (v > 0) Sfx.guardStep(v * 0.5, panFor(gd.x));
         }
@@ -874,7 +950,7 @@
       t.humT -= dt;
       if (t.humT <= 0) {
         t.humT = TUNING.humEvery;
-        emitPulse(t.x, t.y, TUNING.humR, 'treasure', { fade: 0.5, ringAlpha: 0.55, wallAlpha: 0, speed: 70 });
+        emitPulse(t.x, t.y, TUNING.humR, 'treasure', { fade: 0.5, ringAlpha: 0.55, wallAlpha: 0, speed: 70, cue: 900 });
         const v = volFor(t.x, t.y);
         if (v > 0.03) Sfx.treasureHum(v, panFor(t.x));
       }
@@ -885,9 +961,47 @@
       if (e.humT <= 0) {
         const open = S.treasures.every((t) => t.taken);
         e.humT = open ? TUNING.humEvery * 0.6 : TUNING.humEvery * 1.2;
-        emitPulse(e.x, e.y, open ? TUNING.humR * 2.5 : TUNING.humR, 'exit', { fade: 0.5, ringAlpha: open ? 0.7 : 0.4, wallAlpha: open ? 0.3 : 0, speed: open ? 140 : 70 });
+        emitPulse(e.x, e.y, open ? TUNING.humR * 2.5 : TUNING.humR, 'exit', { fade: 0.5, ringAlpha: open ? 0.7 : 0.4, wallAlpha: open ? 0.3 : 0, speed: open ? 140 : 70, cue: open ? 5000 : 900 });
         const v = volFor(e.x, e.y);
         if (v > 0.03 || open) Sfx.exitHum(Math.max(v, open ? 0.3 : 0), panFor(e.x));
+      }
+    }
+  }
+
+  function updateBell(dt) {
+    S.maskT = Math.max(0, S.maskT - dt);
+    const b = S.bell;
+    if (!b) return;
+    b.t -= dt;
+    if (b.t <= 0) {
+      b.t = b.every;
+      S.maskT = TUNING.bellMask;
+      emitPulse(b.x, b.y, TUNING.bellR, 'bell', { fade: 2.6, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.8, reveals: true, remember: true, speed: 420, cue: 5000 });
+      Sfx.bell(clamp(volFor(b.x, b.y) + 0.3, 0, 1), panFor(b.x));
+    }
+  }
+
+  function startAlarm() {
+    S.alarm = true;
+    S.alarmT = 0.5;
+    flash('경보! 경비원들이 몰려온다 — 출구로!');
+  }
+
+  function updateAlarm(dt) {
+    if (!S.alarm) return;
+    S.alarmT -= dt;
+    if (S.alarmT <= 0) {
+      S.alarmT = TUNING.alarmEvery;
+      Sfx.siren();
+      const p = S.player;
+      for (const gd of S.guards) {
+        if (gd.state === 'chase') continue;
+        gd.state = 'investigate';
+        gd.heardKind = 'alarm';
+        gd.heardT = S.time;
+        gd.route = findPath(gd.x, gd.y, p.x, p.y);
+        gd.icon = '?';
+        gd.iconT = S.time;
       }
     }
   }
@@ -912,19 +1026,23 @@
     Sfx.caught();
     S.shake = 8;
     let reason, tip;
-    const k = gd.heardKind;
-    if (k && k !== 'sight' && SOUND_NAME[k]) {
+    const k = S.time - gd.heardT < 10 ? gd.heardKind : null;
+    if (S.time - gd.suspStart < 1.0) {
+      reason = '모퉁이에서 경비원과 정면으로 마주쳤습니다.';
+      tip = '모퉁이를 돌기 전에 붉은 발소리가 가까운지 확인하세요. 멈춰서 Shift를 누르면 숨소리로 주변을 느낄 수 있습니다.';
+    } else if (k && k !== 'sight' && SOUND_NAME[k]) {
       reason = `경비원이 당신의 ${SOUND_NAME[k]}를 듣고 다가와 발견했습니다.`;
       tip = {
         step: '경비원 근처에서는 Shift로 살금살금 걸으세요. 발소리가 훨씬 작아집니다.',
         gravel: '자갈 바닥은 살금살금 걸어도 시끄럽습니다. 경비원이 멀어졌을 때 건너세요.',
         clap: '박수는 멀리까지 들립니다. 경비원 발소리(붉은 파동)가 멀 때 치세요.',
         stone: '돌은 자신과 멀리, 경비원이 와도 괜찮은 곳에 던지세요.',
-        shout: '한 명에게 들키면 동료가 몰려옵니다. 시야를 끊고 빨리 몸을 숨기세요.',
+        shout: '한 명에게 들키면 동료가 몰려옵니다. 시야를 끊고 커튼 뒤에 숨으세요.',
+        alarm: '경보 중에는 경비원이 당신 위치로 계속 모입니다. 보물을 들기 전에 탈출 경로를 확인하세요.',
       }[k];
     } else {
       reason = '경비원의 시야에 들어갔습니다.';
-      tip = '박수로 경비원이 어느 쪽을 보는지 확인하세요. 시야(붉은 부채꼴) 뒤쪽은 안전합니다.';
+      tip = '박수로 경비원이 어느 쪽을 보는지 확인하세요. 추격당하면 모퉁이를 돌아 시야를 끊거나 커튼 뒤에 숨으세요.';
     }
     S.caughtInfo = { gd, reason, tip, x: gd.x, y: gd.y };
     emitPulse(S.player.x, S.player.y, 400, 'guard', { fade: 3, ringWidth: 3 });
@@ -972,9 +1090,12 @@
       updateGuards(dt);
       if (S.screen !== 'play') return;
       updateAmbient(dt);
+      updateBell(dt);
+      updateAlarm(dt);
       updateTension(dt);
       updatePulses(dt);
       updateCamera(false);
+      S.cues = S.cues.filter((c) => S.time - c.t < 1);
     } else if (S.screen === 'caught') {
       const slow = S.screenT < 0.8 ? 0.25 : 1;
       updatePulses(dt * slow);
@@ -1041,11 +1162,23 @@
         }
       }
     }
-    // 기억된 자갈 바닥
-    g.fillStyle = rgba(COLORS.gravel, 0.28);
+    // 기억된 특수 바닥: 자갈은 점, 커튼은 물결
     for (let k = 0; k < S.knownGravel.length; k++) {
       if (!S.knownGravel[k]) continue;
       const x = (k % W) * TILE, y = ((k / W) | 0) * TILE;
+      if (S.grid[k] === 3) {
+        g.strokeStyle = rgba(COLORS.curtain, 0.45);
+        g.lineWidth = 1.5;
+        for (let i = 0; i < 4; i++) {
+          g.beginPath();
+          const lx = x + 5 + i * 7;
+          g.moveTo(lx, y + 2);
+          g.bezierCurveTo(lx + 4, y + 10, lx - 4, y + 20, lx, y + TILE - 2);
+          g.stroke();
+        }
+        continue;
+      }
+      g.fillStyle = rgba(COLORS.gravel, 0.28);
       for (let i = 0; i < 6; i++) {
         const ox = ((i * 37 + k * 13) % 26) + 3, oy = ((i * 53 + k * 7) % 26) + 3;
         g.fillRect(x + ox, y + oy, 2, 2);
@@ -1185,6 +1318,19 @@
       g.arc(x, y, 3, 0, Math.PI * 2);
       g.fill();
     }
+    if (S.bell) {
+      const b = S.bell;
+      const ring = clamp(1 - (b.every - b.t) / 1.5, 0, 1);
+      g.strokeStyle = rgba(COLORS.bell, 0.35 + 0.65 * ring);
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(b.x - 9, b.y + 8);
+      g.quadraticCurveTo(b.x - 8, b.y - 10, b.x, b.y - 11);
+      g.quadraticCurveTo(b.x + 8, b.y - 10, b.x + 9, b.y + 8);
+      g.closePath();
+      g.stroke();
+      glow(b.x, b.y, 30, COLORS.bell, 0.15 + 0.4 * ring);
+    }
     // 경비원: 플레이어의 소리가 닿았을 때만 몸체와 시야가 보인다
     for (const gd of S.guards) {
       const a = gd.state === 'chase' ? 1 : seenAlpha(gd, 1.8);
@@ -1233,8 +1379,8 @@
     // 플레이어
     const p = S.player;
     const heard = S.time - p.heardT < 0.8;
-    glow(p.x, p.y, 26, heard ? COLORS.guard : COLORS.player, 0.35);
-    g.fillStyle = rgba(COLORS.player, 1);
+    glow(p.x, p.y, 26, heard ? COLORS.guard : p.hidden ? COLORS.curtain : COLORS.player, 0.35);
+    g.fillStyle = rgba(p.hidden ? COLORS.curtain : COLORS.player, 1);
     g.beginPath();
     g.arc(p.x, p.y, p.sneaking ? 4 : 5, 0, Math.PI * 2);
     g.fill();
@@ -1304,18 +1450,62 @@
     g.fillRect(537, 13, 80, 8);
     g.fillStyle = rgba(ncol, 0.3 + 0.7 * nk);
     g.fillRect(537, 13, 80 * clamp(S.lastNoise.r / TUNING.clapR, 0, 1) * (0.3 + 0.7 * nk), 8);
-    if (S.lastNoise.heard && nk > 0) text('들켰다!', 624, 17, 13, COLORS.guard, 'left', nk);
+    if (S.lastNoise.heard && nk > 0) text('들렸다!', 624, 17, 13, COLORS.guard, 'left', nk);
     // 누적 소음 / 목표
     const over = S.stats.noise > S.noisePar;
     text(`누적 ${Math.round(S.stats.noise)} / ${S.noisePar}`, 690, 17, 13, over ? [255, 140, 120] : [170, 190, 200], 'left', 0.8);
     text(`${S.levelTime.toFixed(1)}s`, VIEW_W - 14, 17, 15, [200, 220, 230], 'right', 0.8);
     if (Sfx.muted) text('🔇', VIEW_W - 70, 17, 13, [200, 200, 200], 'right', 0.6);
-    if (p.sneaking) text('살금살금', VIEW_W / 2, VIEW_H - 24, 14, COLORS.player, 'center', 0.6);
+    if (p.hidden) text('커튼 뒤에 숨음', VIEW_W / 2, VIEW_H - 24, 14, COLORS.curtain, 'center', 0.8);
+    else if (p.sneaking) text(p.moving ? '살금살금' : '숨 고르기', VIEW_W / 2, VIEW_H - 24, 14, COLORS.player, 'center', 0.6);
+    if (S.bell) {
+      const k = 1 - S.bell.t / S.bell.every;
+      const masked = S.maskT > 0;
+      text(masked ? '종소리 — 지금은 들리지 않는다!' : '종', 14, HUD_H + 18, 13, COLORS.bell, 'left', masked ? 1 : 0.7, masked ? 'bold' : '');
+      if (!masked) {
+        g.fillStyle = rgba(COLORS.bell, 0.15);
+        g.fillRect(36, HUD_H + 14, 100, 6);
+        g.fillStyle = rgba(COLORS.bell, 0.8);
+        g.fillRect(36, HUD_H + 14, 100 * k, 6);
+      }
+    }
+    if (S.alarm) {
+      const a = 0.25 + 0.2 * Math.sin(S.time * 8);
+      g.strokeStyle = rgba(COLORS.guard, a);
+      g.lineWidth = 10;
+      g.strokeRect(5, HUD_H + 5, VIEW_W - 10, VIEW_H - HUD_H - 10);
+    }
+    renderCues();
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, HUD_H + 34, 19, [255, 255, 255], 'center', Math.min(1, S.msgT));
     if (S.screen === 'play' && S.levelTime < 9 && L.hint) {
       text(L.hint, VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85);
     }
     if (S.screen === 'play') text('Esc 일시정지 · R 재시작 · M 소리', VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
+  }
+
+  function renderCues() {
+    const cx = VIEW_W / 2, cy = (VIEW_H + HUD_H) / 2;
+    for (const c of S.cues) {
+      const a = 1 - (S.time - c.t) / 1;
+      if (a <= 0) continue;
+      const sx = (c.x - S.cam.x) * ZOOM, sy = (c.y - S.cam.y) * ZOOM + HUD_H;
+      const ang = Math.atan2(sy - cy, sx - cx);
+      const hw = VIEW_W / 2 - 16, hh = (VIEW_H - HUD_H) / 2 - 16;
+      const k = Math.min(hw / Math.abs(Math.cos(ang) || 1e-6), hh / Math.abs(Math.sin(ang) || 1e-6));
+      const ex = cx + Math.cos(ang) * k, ey = cy + Math.sin(ang) * k;
+      const size = 5 + 7 * c.k;
+      g.save();
+      g.translate(ex, ey);
+      g.rotate(ang);
+      g.fillStyle = rgba(c.color, a * (0.4 + 0.6 * c.k));
+      g.beginPath();
+      g.moveTo(size, 0);
+      g.lineTo(-size * 0.7, -size * 0.7);
+      g.lineTo(-size * 0.7, size * 0.7);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
   }
 
   function panel(h = 240, cy = VIEW_H / 2) {
@@ -1376,7 +1566,7 @@
       [`★ 소음 ${Math.round(st.noise)} / 목표 ${S.noisePar}`, st.noise <= S.noisePar],
     ];
     rows.forEach(([s, ok], i) => text(s, VIEW_W / 2 - 110 + i * 0, VIEW_H / 2 + 2 + i * 24, 15, ok ? COLORS.exit : [150, 150, 150], 'left', ok ? 1 : 0.7));
-    text(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개${st.newBest ? ' · 최저 소음 기록!' : ''}`, VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
+    text(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     text(last ? 'Enter: 엔딩    R: 다시' : 'Enter: 다음 레벨    R: 다시    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
   }
@@ -1385,7 +1575,7 @@
     panel(200);
     text('일시정지', VIEW_W / 2, VIEW_H / 2 - 50, 34, [255, 255, 255], 'center', 1, 'bold');
     text('Esc: 계속    R: 다시 시작    Q: 타이틀    M: 음소거', VIEW_W / 2, VIEW_H / 2 + 5, 16, [200, 200, 200]);
-    text('이동 WASD · 살금살금 Shift · 박수 Space · 돌 클릭', VIEW_W / 2, VIEW_H / 2 + 40, 14, [160, 170, 180], 'center', 0.8);
+    text('이동 WASD · 살금살금 Shift(멈추면 숨 고르기) · 박수 Space · 돌 클릭', VIEW_W / 2, VIEW_H / 2 + 40, 14, [160, 170, 180], 'center', 0.8);
   }
 
   function renderEnd() {
@@ -1400,7 +1590,7 @@
   }
 
   function levelButtonRect(i, n) {
-    const w = 120, h = 58, gap = 16;
+    const w = 120, h = 58, gap = 12;
     const total = n * w + (n - 1) * gap;
     return { x: VIEW_W / 2 - total / 2 + i * (w + gap), y: 395, w, h };
   }
