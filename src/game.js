@@ -68,7 +68,7 @@
   // ---------- 설정 (localStorage) ----------
   const SETTINGS = loadSettings();
   function loadSettings() {
-    const d = { volume: 0.6, amb: 0.7, shake: true, captions: true, contrast: false, speed: 1, hard: false, lang: /^ko/i.test(navigator.language || 'ko') ? 'ko' : 'en' };
+    const d = { volume: 0.6, amb: 0.7, shake: true, captions: true, contrast: false, speed: 1, hard: false, bestGhost: true, lang: /^ko/i.test(navigator.language || 'ko') ? 'ko' : 'en' };
     try { return { ...d, ...JSON.parse(localStorage.getItem('echoThief.settings') || '{}') }; } catch (e) { return d; }
   }
   // 한국어/영어: tr(한국어, 영어)
@@ -233,6 +233,15 @@
   // 도전 「세 번의 박수」 등급: 박수 횟수 상한
   const CHALLENGE_TIERS = [[9, '금', 'Gold'], [14, '은', 'Silver'], [21, '동', 'Bronze']];
   function challengeTier(used) { const t = CHALLENGE_TIERS.find(([n]) => used <= n); return t ? tr(t[1], t[2]) : null; }
+  // ---------- 최고 기록 유령: 레벨별 가장 조용했던 클리어의 이동 경로 (0.1초 간격) ----------
+  function loadGhosts() { try { return JSON.parse(localStorage.getItem('echoThief.ghosts') || '{}'); } catch (e) { return {}; } }
+  function encodePath(pts) { const out = []; let px = 0, py = 0; for (const [x, y] of pts) { out.push(x - px, y - py); px = x; py = y; } return out.join(','); }
+  function decodePath(str) { const a = str.split(',').map(Number), pts = []; let x = 0, y = 0; for (let i = 0; i + 1 < a.length; i += 2) { x += a[i]; y += a[i + 1]; pts.push([x, y]); } return pts; }
+  function saveGhost(key, time, pts) {
+    const all = loadGhosts();
+    all[key] = { t: +time.toFixed(1), p: encodePath(pts) };
+    try { localStorage.setItem('echoThief.ghosts', JSON.stringify(all)); } catch (e) { /* 용량 초과 등은 무시 */ }
+  }
   function saveProgress() {
     try { localStorage.setItem('echoThief.progress', JSON.stringify(S.progress)); } catch (e) { /* 무시 */ }
   }
@@ -275,6 +284,7 @@
     S.ghost = [];
     S.ghostT = 0;
     S.ghostReplay = null;
+    S.runPath = [];
     S.decoys = [];
     const waypoints = {};
     for (let y = 0; y < H; y++) {
@@ -870,6 +880,8 @@
   function startLevel(i, skipIntro = false) {
     loadLevel(i);
     S.dailyClaps = S.daily && S.daily.mods.includes('claps') ? { left: 3, used: 0, max: 3 } : null;
+    const gh = !S.daily && !S.challenge ? loadGhosts()[lvKey(i)] : null;
+    S.bestGhost = gh ? { t: gh.t, pts: decodePath(gh.p) } : null;
     Sfx.ambience(window.LEVELS[i].ambience || 'hall');
     S.checkpoint = null;
     setScreen(skipIntro ? 'play' : 'intro');
@@ -908,6 +920,7 @@
       sealed: S.exits.map((e) => e.sealed),
       stats: { ...S.stats },
       time: S.levelTime,
+      path: S.runPath.slice(),
       alarm: S.alarm,
     };
   }
@@ -925,6 +938,7 @@
       S.known.set(cp.known);
       S.knownGravel.set(cp.knownGravel);
       S.levelTime = cp.time;
+      S.runPath = (cp.path || []).slice();
       S.checkpoint = cp;
       // 체크포인트 근처 경비원은 순찰 다음 지점에서 시작하도록 밀어낸다
       for (const gd of S.guards) {
@@ -1570,6 +1584,8 @@
     const key = lvKey(S.levelIndex);
     const prev = S.progress.best[key];
     st.newBest = !prev || st.noise < prev.noise;
+    st.ghostDiff = S.bestGhost ? st.time - S.bestGhost.t : null;
+    if (!S.challenge && (st.newBest || !S.bestGhost)) saveGhost(key, st.time, S.runPath);
     // 기록은 항목별로 병합한다: 최저 소음, 최단 시간, 한 번이라도 발각 없이 깼는지
     const bestTime = Math.min(prev ? prev.bestTime ?? prev.time : Infinity, +st.time.toFixed(1));
     S.progress.best[key] = {
@@ -1628,6 +1644,10 @@
         S.ghost.push({ p: { x: S.player.x, y: S.player.y }, g: S.guards.map((gd) => ({ x: gd.x, y: gd.y })) });
         if (S.ghost.length > 60) S.ghost.shift();
       }
+      // 이번 판의 경로: 레벨 시간 기준 0.1초 칸에 기록 (체크포인트 재시도 시 그 시점부터 이어서)
+      const ri = Math.floor(S.levelTime * 10);
+      if (S.runPath.length > ri) S.runPath.length = ri;
+      while (S.runPath.length <= ri && S.runPath.length < 6000) S.runPath.push([Math.round(S.player.x), Math.round(S.player.y)]);
     } else if (S.screen === 'caught') {
       const slow = S.screenT < 0.6 ? 0.25 : 1;
       updatePulses(dt * slow);
@@ -1991,6 +2011,24 @@
       g.arc(f.p.x, f.p.y, 4, 0, Math.PI * 2);
       g.fill();
     }
+    // 최고 기록 유령: 지난번 가장 조용했던 나 (벽은 밝히지 않는다)
+    if (S.bestGhost && SETTINGS.bestGhost && (S.screen === 'play' || S.screen === 'paused')) {
+      const pts = S.bestGhost.pts, f = S.levelTime * 10, i = Math.floor(f);
+      if (i < pts.length) {
+        const a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)], k = f - i;
+        const gx = a[0] + (b[0] - a[0]) * k, gy = a[1] + (b[1] - a[1]) * k;
+        g.strokeStyle = 'rgba(200,240,255,0.18)';
+        g.lineWidth = 2;
+        g.beginPath();
+        for (let j = Math.max(0, i - 8); j <= i; j++) (j === Math.max(0, i - 8) ? g.moveTo(pts[j][0], pts[j][1]) : g.lineTo(pts[j][0], pts[j][1]));
+        g.lineTo(gx, gy);
+        g.stroke();
+        g.fillStyle = 'rgba(200,240,255,0.35)';
+        g.beginPath();
+        g.arc(gx, gy, PLAYER_R - 2, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
     // 플레이어
     const p = S.player;
     if (S.screen === 'exiting') {
@@ -2347,7 +2385,7 @@
     ];
     rows.forEach(([s, ok], i) => text(s, VIEW_W / 2 - 110 + i * 0, VIEW_H / 2 + 2 + i * 24, 15, ok ? COLORS.exit : [150, 150, 150], 'left', ok ? 1 : 0.7));
     if (st.masked) text(tr(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, `Noise masked by the bell ${Math.round(st.masked)} (not counted)`), VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
-    text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}${st.newBest ? ' · quietest yet!' : ''}`), VIEW_W / 2, VIEW_H / 2 + (st.masked ? 90 : 85), 14, [200, 200, 200], 'center', 0.8);
+    text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}${ghostNote(st)}`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}${st.newBest ? ' · quietest yet!' : ''}${ghostNote(st)}`), VIEW_W / 2, VIEW_H / 2 + (st.masked ? 90 : 85), 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + (S.isTouch ? 164 : 142), 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
     if (!S.isTouch && S.daily) text(tr('Enter: 타이틀    R: 다시    C: 결과 복사', 'Enter: title    R: replay    C: copy result'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
@@ -2363,6 +2401,7 @@
     items.push({ label: `${tr('배경음', 'Ambience')}  ${Math.round(SETTINGS.amb * 100)}%`, adj: (d) => { SETTINGS.amb = clamp(Math.round((SETTINGS.amb + d * 0.1) * 10) / 10, 0, 1); Sfx.setAmbVolume(SETTINGS.amb); } });
     items.push({ label: tr('소리 테스트 (왼쪽 → 오른쪽)', 'Sound test (left → right)'), act: () => Sfx.stereoTest() });
     items.push({ label: `${tr('소리 자막', 'Sound captions')}  ${onOff(SETTINGS.captions)}`, adj: () => { SETTINGS.captions = !SETTINGS.captions; } });
+    items.push({ label: `${tr('최고 기록 유령', 'Best-run ghost')}  ${onOff(SETTINGS.bestGhost)}`, adj: () => { SETTINGS.bestGhost = !SETTINGS.bestGhost; } });
     items.push({ label: `${tr('고대비', 'High contrast')}  ${onOff(SETTINGS.contrast)}`, adj: () => { SETTINGS.contrast = !SETTINGS.contrast; } });
     items.push({ label: `${tr('화면 흔들림', 'Screen shake')}  ${onOff(SETTINGS.shake)}`, adj: () => { SETTINGS.shake = !SETTINGS.shake; } });
     items.push({ label: `${tr('게임 속도', 'Game speed')}  ${SETTINGS.speed === 1 ? tr('보통', 'Normal') : tr('느리게 (0.75배)', 'Slow (0.75×)')}`, adj: () => { SETTINGS.speed = SETTINGS.speed === 1 ? 0.75 : 1; } });
@@ -2427,6 +2466,11 @@
     'Where there is no light, you find the way by making a sound — and listening for what comes back.',
     'The dark was never your enemy. The dark was your map.',
   ];
+  function ghostNote(st) {
+    if (st.ghostDiff == null || !SETTINGS.bestGhost) return '';
+    const d = Math.abs(st.ghostDiff).toFixed(1);
+    return st.ghostDiff < 0 ? tr(` · 유령보다 ${d}초 빠름`, ` · ${d}s ahead of ghost`) : tr(` · 유령보다 ${d}초 느림`, ` · ${d}s behind ghost`);
+  }
   function onOff(v) { return v ? tr('켬', 'On') : tr('끔', 'Off'); }
   const ENDING = [
     '금고 문이 닫히고, 마지막 메아리가 복도 끝에서 사라졌다.',
