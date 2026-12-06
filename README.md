@@ -14,6 +14,13 @@
 - 돌 던지기: 마우스 클릭
 - 다시 시작: R · 일시정지: Esc · 음소거: M
 
+## 모드
+- **8개 레벨**: 레벨마다 새 요소 하나(등 뒤, 돌, 자갈·커튼, 종, 대리석 반사, 맹인 파수꾼, 경보)
+- **오늘의 의뢰** (엔딩 후, D): 매일 레벨 1개 + 변형 규칙 2개. 모두 같은 의뢰, 연속 기록, 결과 공유
+- **친구 유령**: https에서 의뢰 결과를 복사하면 링크에 내 경로가 담겨, 받은 사람이 같은 의뢰를 주황 유령과 함께 달린다. 엔딩을 안 본 사람도 그 의뢰를 "체험"으로 해 볼 수 있다
+- **최고 기록 유령**: 레벨별로 가장 조용했던 판의 경로가 옅게 함께 달린다
+- **도전 「세 번의 박수」** (C): 8레벨 전체를 박수 21/14/9회 이하로(동·은·금), **하드 모드**
+
 자세한 기획은 [docs/DESIGN.md](docs/DESIGN.md)를 보세요.
 
 ## English
@@ -23,5 +30,5 @@ To see, you must make a sound. Make a sound, and you will be heard.
 - Run: open `index.html` in a browser (no build step). Over https it also works offline.
 - Controls: move WASD/arrows · sneak Shift · clap Space · throw stone click · restart R · menu Esc · mute M
 - Touch: drag on the left to move (gently = sneak), clap/stone buttons on the right. Landscape only.
-- 8 levels, a daily heist (one level + two twists, same for everyone each day, D), a "Three Claps" challenge (Bronze ≤21 / Silver ≤14 / Gold ≤9 claps) and hard mode after the ending.
+- 8 levels, a daily heist (one level + two twists, same for everyone each day, D) — share the result link and your friend races your orange ghost (even before they finish the game, as a trial), a "Three Claps" challenge (Bronze ≤21 / Silver ≤14 / Gold ≤9 claps) and hard mode after the ending.
 - The UI follows your browser language; switch it in Settings → "언어 / Language".

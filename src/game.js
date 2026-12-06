@@ -252,6 +252,16 @@
     for (const c of b) s2 += String.fromCharCode(c);
     return btoa(s2).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
+  // 공유 링크의 해시(#) 부분: 서버로 가지 않는다. 1500자를 넘지 않게 표본 간격(r)을 늘린다.
+  function friendHash(st) {
+    let step = 2, g2;
+    for (;;) {
+      g2 = packPath(S.runPath.filter((_, i) => i % step === 0));
+      if (g2.length <= 1500 || step >= 10) break;
+      step++;
+    }
+    return `g=${g2}&r=${step}&t=${st.time.toFixed(1)}&n=${Math.round(st.noise)}&s=${st.stars}`;
+  }
   function unpackPath(str) {
     try {
       const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
@@ -865,16 +875,20 @@
     while (rec[localDateKey(d)]) { n++; d.setDate(d.getDate() - 1); }
     return n;
   }
-  function startDaily(key = localDateKey()) {
-    if (!allCleared()) { flash(tr('엔딩을 본 뒤 열립니다', 'Unlocks after the ending')); return; }
+  // trial: 친구 링크로 처음 온 사람도 그 의뢰를 '체험'으로 바로 해 볼 수 있다 (기록은 남지 않음)
+  function startDaily(key = localDateKey(), trial = false) {
+    if (!allCleared() && !trial) { flash(tr('엔딩을 본 뒤 열립니다', 'Unlocks after the ending')); return; }
     const today = localDateKey();
+    const asked = key;
     if (key > today) key = today; // 미래 의뢰는 열 수 없다
     if (key < '20261206') key = '20261206'; // 첫 의뢰(#1) 이전 날짜도 없다
     S.challenge = null;
     S.daily = dailyFor(key);
-    S.daily.live = key === today; // 오늘 의뢰만 기록·연속 기록에 남는다 (지난 날짜는 연습)
+    S.daily.trial = trial && !allCleared();
+    S.daily.live = key === today && !S.daily.trial; // 오늘 의뢰만 기록·연속 기록에 남는다 (지난 날짜는 연습)
     S.daily.friend = S.friendGhost && S.friendGhost.key === key ? S.friendGhost : null;
     startLevel(S.daily.level);
+    if (S.friendGhost && asked !== key) flash(tr('링크의 의뢰를 열 수 없어 오늘 의뢰로 엽니다', "Couldn't open that heist — opening today's"));
   }
   // 레벨을 불러올 때마다 변형 규칙을 적용한다
   function applyDailyMods() {
@@ -924,7 +938,13 @@
     const gh = !S.daily && !S.challenge && !hardNow() ? loadGhosts()[lvKey(i)] : null;
     S.bestGhost = gh && gh.m === mapHash(S.level) ? { t: gh.t, pts: decodePath(gh.p) } : null;
     // 오늘의 의뢰에서는 내 유령 대신, 공유 링크로 받은 친구의 유령만 달린다
-    if (S.daily && S.daily.friend) S.bestGhost = { ...S.daily.friend, friend: true };
+    if (S.daily && S.daily.friend) {
+      // 맵 밖 좌표나 시작점에서 먼 경로는 버린다 (깨진·임의 링크 방지)
+      const fg = S.daily.friend, pl = S.player, mw = S.W * TILE, mh = S.H * TILE;
+      const ok = fg.pts.every(([x, y]) => x >= 0 && y >= 0 && x < mw && y < mh) && Math.hypot(fg.pts[0][0] - pl.x, fg.pts[0][1] - pl.y) < 64;
+      if (ok) S.bestGhost = { ...fg, friend: true };
+      else S.daily.friend = null;
+    }
     Sfx.ambience(window.LEVELS[i].ambience || 'hall');
     S.checkpoint = null;
     setScreen(skipIntro ? 'play' : 'intro');
@@ -1581,7 +1601,7 @@
       const streak = d.live ? dailyStreak() : 0;
       const cl = S.dailyClaps ? ` · ${tr('박수', 'claps')} ${S.dailyClaps.used}/${S.dailyClaps.max}` : '';
       // 링크에 내 경로를 담아, 받은 사람이 같은 의뢰에서 내 유령과 함께 달리게 한다
-      const url = /^https?:/.test(location.protocol) ? `\n${location.origin}${location.pathname}?daily=${d.key}&g=${packPath(S.runPath)}` : '';
+      const url = /^https?:/.test(location.protocol) ? `\n${location.origin}${location.pathname}?daily=${d.key}#${friendHash(st)}` : '';
       const m = SETTINGS.lang === 'en'
         ? `Echo Thief · Daily Heist #${no} (${md})${d.live ? '' : ' practice'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${lvName(S.level)} [${dailyLabel(d)}]\nnoise ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}s · spotted ${st.spotted}${cl}${url}`
         : `메아리 도둑 · 오늘의 의뢰 #${no} (${md})${d.live ? '' : ' 연습'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${S.level.name} [${dailyLabel(d)}]\n소음 ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}초 · 발각 ${st.spotted}${cl}${url}`;
@@ -2059,12 +2079,12 @@
     }
     // 최고 기록 유령: 지난번 가장 조용했던 나 (벽은 밝히지 않는다)
     if (S.bestGhost && (SETTINGS.bestGhost || S.bestGhost.friend) && (S.screen === 'play' || S.screen === 'paused')) {
-      const pts = S.bestGhost.pts, f = S.levelTime * 10, i = Math.floor(f);
+      const pts = S.bestGhost.pts, f = (S.levelTime * 10) / (S.bestGhost.step || 1), i = Math.floor(f);
       const over = i - (pts.length - 1); // 경로가 끝난 뒤 0.6초 동안 출구에서 사라진다
       if (pts.length && over < 6) {
         const ii = Math.min(i, pts.length - 1);
         const a = pts[ii], b = pts[Math.min(ii + 1, pts.length - 1)];
-        const jump = Math.hypot(b[0] - a[0], b[1] - a[1]) > 40; // 체크포인트 이음매: 보간하지 않는다
+        const jump = Math.hypot(b[0] - a[0], b[1] - a[1]) > 40 * (S.bestGhost.step || 1); // 체크포인트 이음매: 보간하지 않는다
         const k = over > 0 || jump ? 0 : f - i;
         const gx = a[0] + (b[0] - a[0]) * k, gy = a[1] + (b[1] - a[1]) * k;
         const alpha = over > 0 ? 1 - over / 6 : 1;
@@ -2074,7 +2094,7 @@
         g.beginPath();
         for (let j = Math.max(1, ii - 7); j <= ii; j++) {
           const q = pts[j - 1], r = pts[j];
-          if (Math.hypot(r[0] - q[0], r[1] - q[1]) > 40) continue;
+          if (Math.hypot(r[0] - q[0], r[1] - q[1]) > 40 * (S.bestGhost.step || 1)) continue;
           g.moveTo(q[0], q[1]); g.lineTo(r[0], r[1]);
         }
         g.stroke();
@@ -2359,9 +2379,10 @@
   function renderIntro() {
     panel(230);
     const L = S.level;
-    text(S.daily ? `${tr('오늘의 의뢰', 'DAILY HEIST')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' · 연습', ' · PRACTICE')} · ${dailyLabel(S.daily)}${S.daily.friend ? tr(' · 친구의 유령(주황)과 함께', ' · with a friend\'s ghost (orange)') : ''}` : `LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, S.daily ? COLORS.treasure : COLORS.player, 'center', 0.9);
+    text(S.daily ? `${tr('오늘의 의뢰', 'DAILY HEIST')} #${dailyNumber(S.daily.key)}${S.daily.trial ? tr(' · 체험', ' · TRIAL') : S.daily.live ? '' : tr(' · 연습', ' · PRACTICE')} · ${dailyLabel(S.daily)}${S.daily.friend ? tr(' · 친구의 유령(주황)과 함께', ' · with a friend\'s ghost (orange)') : ''}` : `LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, S.daily ? COLORS.treasure : COLORS.player, 'center', 0.9);
     text(lvName(L), VIEW_W / 2, VIEW_H / 2 - 35, 36, [255, 255, 255], 'center', 1, 'bold');
     text(hintFor(L), VIEW_W / 2, VIEW_H / 2 + 12, 17, [210, 220, 230], 'center', 0.9);
+    if (S.daily && S.daily.trial) text(S.isTouch ? tr('왼쪽 드래그 이동 · 박수 버튼으로 주변을 보기 · 경비원(빨강)에게 들키지 말고 보물(금)을 훔쳐 출구(초록)로', 'Drag left to move · clap button to see · steal the gold, reach the green exit unseen by red guards') : tr('WASD 이동 · Shift 살금살금 · Space 박수로 주변을 보기 · 보물(금)을 훔쳐 출구(초록)로', 'WASD move · Shift sneak · Space clap to see · steal the gold and reach the green exit'), VIEW_W / 2, VIEW_H / 2 + 60, 13, [190, 220, 230], 'center', 0.85);
     if (S.levelIndex > 0) text(tr(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, `Noise ≤ ${S.noisePar} · never get spotted`), VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
     const blink = 0.5 + 0.5 * Math.sin(S.time * 4);
     text(S.isTouch ? tr('탭해서 시작', 'Tap to start') : tr('Enter 또는 클릭으로 시작', 'Enter or click to start'), VIEW_W / 2, VIEW_H / 2 + 80, 15, COLORS.player, 'center', 0.5 + blink * 0.5);
@@ -2428,7 +2449,7 @@
     panel(S.isTouch ? 350 : 280);
     const st = S.stats;
     text(tr('탈출 성공!', 'Escaped!'), VIEW_W / 2, VIEW_H / 2 - 95, 40, COLORS.exit, 'center', 1, 'bold');
-    if (S.daily) text(`${tr('오늘의 의뢰', 'Daily Heist')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' · 연습 (기록되지 않음)', ' · practice (not recorded)')} · ${dailyLabel(S.daily)}`, VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
+    if (S.daily && !(S.daily.friend && S.daily.friend.noise != null)) text(`${tr('오늘의 의뢰', 'Daily Heist')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' · 연습 (기록되지 않음)', ' · practice (not recorded)')} · ${dailyLabel(S.daily)}`, VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
     if (S.challenge) text(tr(`세 번의 박수 — 남은 박수 ${S.challenge.left} / ${TUNING.challengeClaps}`, `Three Claps — ${S.challenge.left} / ${TUNING.challengeClaps} claps left`), VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
     let stars = '';
     for (let i = 0; i < 3; i++) stars += i < st.stars ? '★' : '☆';
@@ -2439,6 +2460,8 @@
       [tr(`★ 소음 ${Math.round(st.noise)} / 목표 ${S.noisePar}`, `★ Noise ${Math.round(st.noise)} / target ${S.noisePar}`), st.noise <= S.noisePar],
     ];
     rows.forEach(([s, ok], i) => text(s, VIEW_W / 2 - 110 + i * 0, VIEW_H / 2 + 2 + i * 24, 15, ok ? COLORS.exit : [150, 150, 150], 'left', ok ? 1 : 0.7));
+    const fr = S.daily && S.daily.friend;
+    if (fr && fr.noise != null) text(tr(`친구 ${'★'.repeat(fr.stars || 0)} 소음 ${fr.noise}  ·  나 ${'★'.repeat(st.stars)} 소음 ${Math.round(st.noise)}`, `Friend ${'★'.repeat(fr.stars || 0)} noise ${fr.noise}  ·  You ${'★'.repeat(st.stars)} noise ${Math.round(st.noise)}`), VIEW_W / 2, VIEW_H / 2 - 130, 14, [255, 190, 130], 'center', 0.95);
     if (st.masked) text(tr(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, `Noise masked by the bell ${Math.round(st.masked)} (not counted)`), VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
     text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}${ghostNote(st)}`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}${st.newBest ? ' · quietest yet!' : ''}${ghostNote(st)}`), VIEW_W / 2, VIEW_H / 2 + (st.masked ? 90 : 85), 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
@@ -2525,6 +2548,7 @@
     if (st.ghostDiff == null) return '';
     const d = Math.abs(st.ghostDiff).toFixed(1);
     if (S.daily) return st.ghostDiff < 0 ? tr(` · 친구보다 ${d}초 빠름`, ` · ${d}s faster than your friend`) : tr(` · 친구보다 ${d}초 느림`, ` · ${d}s slower than your friend`);
+
     if (!SETTINGS.bestGhost) return '';
     return st.ghostDiff < 0 ? tr(` · 가장 조용했던 판보다 ${d}초 빠름`, ` · ${d}s faster than your quietest run`) : tr(` · 가장 조용했던 판보다 ${d}초 느림`, ` · ${d}s slower than your quietest run`);
   }
@@ -2682,11 +2706,17 @@
   }
 
   const qs = new URLSearchParams(location.search);
-  if (qs.has('daily') && qs.has('g')) {
-    const pts = unpackPath(qs.get('g'));
-    if (pts && pts.length > 1) S.friendGhost = { key: qs.get('daily'), pts, t: (pts.length - 1) / 10 };
+  const hs = new URLSearchParams(location.hash.slice(1));
+  const gq = hs.get('g') || qs.get('g'); // 해시(#g=)가 기본, 예전 쿼리(&g=)도 읽는다
+  if (qs.has('daily') && gq) {
+    const pts = unpackPath(gq);
+    const step = clamp(parseInt(hs.get('r'), 10) || 1, 1, 10);
+    if (pts && pts.length > 1) {
+      S.friendGhost = { key: qs.get('daily'), pts, step, t: parseFloat(hs.get('t')) || ((pts.length - 1) * step) / 10 };
+      if (hs.has('n')) { S.friendGhost.noise = parseInt(hs.get('n'), 10) || 0; S.friendGhost.stars = clamp(parseInt(hs.get('s'), 10) || 0, 0, 3); }
+    }
   }
-  if (qs.has('daily') && allCleared()) startDaily(/^\d{8}$/.test(qs.get('daily')) ? qs.get('daily') : localDateKey());
+  if (qs.has('daily') && (allCleared() || S.friendGhost)) startDaily(/^\d{8}$/.test(qs.get('daily')) ? qs.get('daily') : localDateKey(), !!S.friendGhost);
   else if (qs.has('level')) {
     const n = clamp(parseInt(qs.get('level'), 10) - 1 || 0, 0, window.LEVELS.length - 1);
     startLevel(n, qs.has('play'));
