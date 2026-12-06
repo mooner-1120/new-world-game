@@ -1,5 +1,5 @@
 // 오프라인 실행용 서비스 워커: 게임 파일을 캐시해 두고, 네트워크가 되면 새 버전으로 갱신한다
-const CACHE = 'echo-thief-v0.24';
+const CACHE = 'echo-thief-v0.25';
 const FILES = ['./', 'index.html', 'src/levels.js', 'src/audio.js', 'src/game.js', 'icon.svg', 'icon-180.png', 'manifest.json', 'og.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

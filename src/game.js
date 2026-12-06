@@ -570,7 +570,7 @@
       const heard = hearSound(x, y, radius, opts.source, opts.sound, opts.target);
       if (kind === 'player' || kind === 'stone') {
         S.lastNoise = { r: radius, t: S.time, heard: heard > 0 };
-        if (S.soundLog && S.soundLog.length < 2000) S.soundLog.push({ x, y, r: radius, k: opts.sound, h: heard > 0, m: S.maskT > 0, t: S.levelTime });
+        if (S.soundLog && S.soundLog.length < 2000) S.soundLog.push({ x, y, r: radius, k: opts.sound, h: heard > 0, m: S.maskT > 0, c: kind === 'player' && !opts.quiet && !(S.maskT > 0), t: S.levelTime });
         if (heard && kind === 'player') S.player.heardT = S.time;
       }
     }
@@ -1274,6 +1274,7 @@
     gd.seenT = S.time;
     gd.chaseT = S.time; // 가속 타이머는 '비춰진 시각(seenT)'과 따로 둔다
     gd.chaseD = dist(gd.x, gd.y, S.player.x, S.player.y);
+    if (S.soundLog) S.soundLog.push({ x: S.player.x, y: S.player.y, r: 0, k: 'spot', t: S.levelTime }); // 소리 지도의 '!'
     S.stats.spotted++;
     if (S.isTouch && navigator.vibrate) try { navigator.vibrate(120); } catch (e) { /* 무시 */ }
     gd.predicted = false;
@@ -2604,9 +2605,9 @@
   ];
   // 소리 지도: 이번 판의 동선과 낸 소리를 한 장에. 소음 목표를 어디서 넘겼는지 보인다
   function renderSoundMap() {
-    g.fillStyle = 'rgba(2,6,9,0.96)';
+    g.fillStyle = 'rgb(2,6,9)';
     g.fillRect(0, HUD_H, VIEW_W, VIEW_H - HUD_H);
-    const top = HUD_H + 44, bottom = VIEW_H - 52;
+    const top = HUD_H + 40, bottom = VIEW_H - 62;
     const sc = Math.min((VIEW_W - 40) / (S.W * TILE), (bottom - top) / (S.H * TILE));
     const ox = (VIEW_W - S.W * TILE * sc) / 2, oy = top + (bottom - top - S.H * TILE * sc) / 2;
     const X = (x) => ox + x * sc, Y = (y) => oy + y * sc;
@@ -2619,7 +2620,8 @@
     }
     g.save();
     g.beginPath(); g.rect(0, top - 6, VIEW_W, bottom - top + 12); g.clip();
-    const log = S.soundLog || [];
+    const all = S.soundLog || [];
+    const log = all.filter((e) => e.k !== 'spot');
     // 소리 원: 묻힌 소리(종) → 들리지 않은 소리 → 들킨 소리 순으로 위에 쌓는다
     const pass = (filter, col, a) => {
       for (const e of log) {
@@ -2647,12 +2649,22 @@
     for (const t of S.treasures) { g.fillStyle = rgba(COLORS.treasure, 0.9); g.fillRect(X(t.x) - 3, Y(t.y) - 3, 6, 6); }
     for (const e of S.exits) { g.strokeStyle = rgba(e.sealed ? COLORS.guard : COLORS.exit, 0.9); g.lineWidth = 1.5; g.strokeRect(X(e.x) - 5, Y(e.y) - 5, 10, 10); }
     for (const e of log) if (e.h && !e.m) text('?', X(e.x), Y(e.y) - 2, 12, COLORS.guard, 'center', 0.95, 'bold');
+    for (const e of all) if (e.k === 'spot') { g.fillStyle = rgba(COLORS.guard, 0.25); g.beginPath(); g.arc(X(e.x), Y(e.y), 9, 0, Math.PI * 2); g.fill(); text('!', X(e.x), Y(e.y), 15, COLORS.guard, 'center', 1, 'bold'); }
     g.restore();
     const heard = log.filter((e) => e.h && !e.m).length;
     const loud = log.filter((e) => e.r >= 150 && !e.m).length;
     text(tr(`소리 지도 — ${lvName(S.level)}`, `Sound map — ${lvName(S.level)}`), VIEW_W / 2, HUD_H + 18, 18, [230, 250, 255], 'center', 1, 'bold');
-    text(tr(`큰 소리 ${loud}번 · 경비원이 들은 소리 ${heard}번 · 소음 ${Math.round(S.stats.noise)} / 목표 ${S.noisePar}`, `Loud sounds ${loud} · heard by guards ${heard} · noise ${Math.round(S.stats.noise)} / target ${S.noisePar}`), VIEW_W / 2, VIEW_H - 34, 14, S.stats.noise <= S.noisePar ? COLORS.exit : COLORS.guard, 'center', 0.9);
-    text(tr(`청록: 들리지 않은 소리 · 붉은 ?: 경비원이 들은 소리 · 미색: 종소리에 묻힘    ${S.isTouch ? '탭하여 닫기' : '아무 키나 눌러 닫기'}`, `Cyan: unheard · red ?: heard by a guard · cream: masked by the bell    ${S.isTouch ? 'tap to close' : 'press any key to close'}`), VIEW_W / 2, VIEW_H - 14, 13, [200, 210, 220], 'center', 0.9, '', VIEW_W - 20);
+    // 종류별 소음 내역: 무엇을 줄이면 ★을 받는지
+    const sum = {};
+    for (const e of log) if (e.c) sum[e.k] = (sum[e.k] || 0) + e.r;
+    const rewound = Math.round(S.stats.noise - Object.values(sum).reduce((a, b) => a + b, 0));
+    const parts = ['step', 'gravel', 'clap'].filter((k) => sum[k]).map((k) => `${tr({ step: '걸음', gravel: '자갈', clap: '박수' }[k], { step: 'steps', gravel: 'gravel', clap: 'claps' }[k])} ${Math.round(sum[k])}`);
+    if (rewound > 50) parts.push(tr(`되감긴 구간 ${rewound}`, `rewound ${rewound}`));
+    const over = Math.round(S.stats.noise - S.noisePar);
+    const tail = over > 0 ? tr(` → 목표 초과 +${over} (박수 ${Math.ceil(over / TUNING.clapR)}번 분량)`, ` → over by ${over} (≈ ${Math.ceil(over / TUNING.clapR)} clap${Math.ceil(over / TUNING.clapR) > 1 ? 's' : ''})`) : tr(' → 목표 안', ' → within target');
+    text(tr(`소음 ${Math.round(S.stats.noise)} / 목표 ${S.noisePar} = `, `Noise ${Math.round(S.stats.noise)} / target ${S.noisePar} = `) + parts.join(' · ') + tail, VIEW_W / 2, VIEW_H - 46, 14, over <= 0 ? COLORS.exit : COLORS.guard, 'center', 0.95, '', VIEW_W - 20);
+    text(tr(`큰 소리 ${loud}번 · 경비원이 들은 소리 ${heard}번 · 들킨 곳 ${all.length - log.length}번`, `Loud sounds ${loud} · heard by guards ${heard} · spotted ${all.length - log.length}`), VIEW_W / 2, VIEW_H - 28, 13, [210, 220, 230], 'center', 0.85);
+    text(tr(`청록: 들리지 않은 소리 · 붉은 ?: 경비원이 들은 소리 · !: 들킨 곳 · 미색: 종소리에 묻힘    ${S.isTouch ? '탭하여 닫기' : '아무 키나 눌러 닫기'}`, `Cyan: unheard · red ?: heard by a guard · !: spotted · cream: masked by the bell    ${S.isTouch ? 'tap to close' : 'press any key to close'}`), VIEW_W / 2, VIEW_H - 11, 12, [190, 200, 210], 'center', 0.85, '', VIEW_W - 20);
   }
 
   function ghostNote(st) {
