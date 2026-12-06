@@ -3,11 +3,13 @@
 //       P 시작, $ 보물, E 출구, * 돌 줍기, B 종(주기적으로 울림)
 // 소문자(a~z): 경비원 순찰 지점. guards 배열의 각 항목이 하나의 경비원 경로.
 // 항목은 'abcd' 문자열이거나 { path: 'e', face: 'right' } (한 지점이면 그 자리에 서서 face 방향을 지킴).
-// id: 저장 기록 키(레벨 순서가 바뀌어도 유지). 선택 속성: bell(종 주기, 초), alarm(마지막 보물을 훔치면 경보), parBonus(소음 목표 보정)
+// nameEn/hintEn: 영어 이름·힌트. id: 저장 기록 키(레벨 순서가 바뀌어도 유지). 선택 속성: bell(종 주기, 초), alarm(마지막 보물을 훔치면 경보), parBonus(소음 목표 보정)
 window.LEVELS = [
   {
     id: 'echo1',
     name: '첫 번째 메아리',
+    nameEn: 'First Echo',
+    hintEn: 'Press Space to clap and see around you. Steal the gold treasure and reach the green exit.',
     stones: 0,
     parBonus: 900,
     hint: 'Space로 박수를 쳐서 주변을 보세요. 금빛 보물을 훔쳐 초록 출구로.',
@@ -33,6 +35,8 @@ window.LEVELS = [
   {
     id: 'behind',
     name: '등 뒤로',
+    nameEn: 'Behind His Back',
+    hintEn: 'To slip behind the guard at the vault door, hold Shift and sneak.',
     introReveal: true,
     stones: 0,
     parBonus: 600,
@@ -60,6 +64,8 @@ window.LEVELS = [
   {
     id: 'stone',
     name: '돌멩이',
+    nameEn: 'Pebbles',
+    hintEn: 'A guard watches the exit. Click to throw a stone and lure him elsewhere.',
     stones: 3,
     hint: '출구를 지키는 경비원이 있습니다. 클릭해서 돌을 던져 다른 곳으로 유인하세요.',
     map: [
@@ -85,6 +91,8 @@ window.LEVELS = [
   {
     id: 'gallery',
     name: '갤러리',
+    nameEn: 'The Gallery',
+    hintEn: 'Gravel is loud even when sneaking. Hide behind the purple curtains to vanish.',
     chaseTip: true,
     stones: 2,
     hint: '자갈은 살금살금 걸어도 시끄럽습니다. 보랏빛 커튼 뒤에 숨으면 보이지 않아요.',
@@ -111,6 +119,8 @@ window.LEVELS = [
   {
     id: 'belltower',
     name: '종탑',
+    nameEn: 'Bell Tower',
+    hintEn: 'For 3 seconds while the bell rings, your sounds are masked. Cross the loud gravel hall with the bell.',
     ambience: 'wind',
     stones: 2,
     bell: 9,
@@ -140,6 +150,8 @@ window.LEVELS = [
   {
     id: 'cathedral',
     name: '대성당',
+    nameEn: 'Cathedral',
+    hintEn: 'A clap on marble (wave pattern) sounds as if it came from the wall you aim at with the mouse. Throw your sound at walls.',
     ambience: 'cathedral',
     stones: 1,
     reverb: true,
@@ -170,6 +182,8 @@ window.LEVELS = [
   {
     id: 'blind',
     name: '맹인 파수꾼',
+    nameEn: 'The Blind Sentinel',
+    hintEn: 'The Sentinel in the outer gallery sees with claps, not eyes. Moving when his wave hits gives you away — freeze, but never on his path along the outer wall.',
     ambience: 'hall',
     stones: 1,
     reverb: true,
@@ -199,6 +213,8 @@ window.LEVELS = [
   {
     id: 'vault',
     name: '금고',
+    nameEn: 'The Vault',
+    hintEn: 'Taking the last treasure triggers the alarm and seals one exit. Listen for which one is still open.',
     ambience: 'vault',
     stones: 3,
     alarm: true,

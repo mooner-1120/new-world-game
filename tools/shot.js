@@ -1,4 +1,4 @@
-// 사용법: node tools/shot.js <출력.png> [level] [스크립트 JSON]
+// 사용법: [LANG_UI=en-US] node tools/shot.js <출력.png> [level] [스크립트 JSON]
 // 게임을 헤드리스 브라우저로 열어 스크린샷과 콘솔 오류를 확인한다.
 const { chromium } = require('playwright');
 const path = require('path');
@@ -7,7 +7,7 @@ const path = require('path');
   const level = process.argv[3];
   const actions = process.argv[4] ? JSON.parse(process.argv[4]) : [];
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
+  const page = await browser.newPage({ viewport: { width: 960, height: 600 }, locale: process.env.LANG_UI || 'ko-KR' });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });

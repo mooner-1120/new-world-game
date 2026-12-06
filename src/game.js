@@ -68,9 +68,14 @@
   // ---------- 설정 (localStorage) ----------
   const SETTINGS = loadSettings();
   function loadSettings() {
-    const d = { volume: 0.6, amb: 0.7, shake: true, captions: true, contrast: false, speed: 1, hard: false };
+    const d = { volume: 0.6, amb: 0.7, shake: true, captions: true, contrast: false, speed: 1, hard: false, lang: /^ko/i.test(navigator.language || 'ko') ? 'ko' : 'en' };
     try { return { ...d, ...JSON.parse(localStorage.getItem('echoThief.settings') || '{}') }; } catch (e) { return d; }
   }
+  // 한국어/영어: tr(한국어, 영어)
+  function tr(ko, en) { return SETTINGS.lang === 'en' ? en : ko; }
+  function lvName(L) { return SETTINGS.lang === 'en' && L.nameEn ? L.nameEn : L.name; }
+  function lvHint(L) { return SETTINGS.lang === 'en' && L.hintEn ? L.hintEn : L.hint; }
+  document.documentElement.lang = SETTINGS.lang;
   function saveSettings() {
     try { localStorage.setItem('echoThief.settings', JSON.stringify(SETTINGS)); } catch (e) { /* 무시 */ }
   }
@@ -95,7 +100,9 @@
   };
   const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${clamp(a, 0, 1).toFixed(3)})`;
   const FACE_DIR = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
-  const SOUND_NAME = { step: '발소리', clap: '박수 소리', stone: '돌 소리', gravel: '자갈 밟는 소리', shout: '동료의 외침', alarm: '경보' };
+  const SOUND_NAME_KO = { step: '발소리', clap: '박수 소리', stone: '돌 소리', gravel: '자갈 밟는 소리', shout: '동료의 외침', alarm: '경보' };
+  const SOUND_NAME_EN = { step: 'footsteps', clap: 'clap', stone: 'stone', gravel: 'steps on gravel', shout: "partner's shout", alarm: 'alarm' };
+  const SOUND_NAME = new Proxy({}, { get: (o, k) => (SETTINGS.lang === 'en' ? SOUND_NAME_EN : SOUND_NAME_KO)[k] });
 
   // ---------- 캔버스 ----------
   const canvas = document.getElementById('game');
@@ -214,8 +221,8 @@
   }
   function lvKey(i, hard = SETTINGS.hard) { return (hard ? 'h' : '') + (window.LEVELS[i].id || String(i)); }
   // 도전 「세 번의 박수」 등급: 박수 횟수 상한
-  const CHALLENGE_TIERS = [[9, '금'], [14, '은'], [21, '동']];
-  function challengeTier(used) { const t = CHALLENGE_TIERS.find(([n]) => used <= n); return t ? t[1] : null; }
+  const CHALLENGE_TIERS = [[9, '금', 'Gold'], [14, '은', 'Silver'], [21, '동', 'Bronze']];
+  function challengeTier(used) { const t = CHALLENGE_TIERS.find(([n]) => used <= n); return t ? tr(t[1], t[2]) : null; }
   function saveProgress() {
     try { localStorage.setItem('echoThief.progress', JSON.stringify(S.progress)); } catch (e) { /* 무시 */ }
   }
@@ -496,7 +503,7 @@
     if (kind === 'player' && !opts.quiet) {
       if (S.maskT > 0) {
         S.stats.masked += radius;
-        if (!S.maskFlashed) { S.maskFlashed = true; flash('종소리에 묻혔다 — 이 소리는 들리지 않는다'); }
+        if (!S.maskFlashed) { S.maskFlashed = true; flash(tr('종소리에 묻혔다 — 이 소리는 들리지 않는다', 'Masked by the bell — nobody heard that')); }
       } else S.stats.noise += radius;
     }
     if (opts.cue) addCue(x, y, p.color, opts.cue);
@@ -520,7 +527,7 @@
     const d = dist(p.x, p.y, x, y);
     const a = Math.atan2(y - p.y, x - p.x);
     const arrow = d < 40 ? '•' : ARROWS[(Math.round(a / (Math.PI / 4)) + 8) % 8];
-    const near = d < 120 ? '아주 가까이' : d < 280 ? '가까이' : '멀리';
+    const near = d < 120 ? tr('아주 가까이', 'very close') : d < 280 ? tr('가까이', 'near') : tr('멀리', 'far');
     S.captions[key] = { text: `${arrow} ${label} · ${near}`, t: S.time, danger: key[0] === 'g' || key === 'alarm' || key === 'shout' };
   }
 
@@ -748,11 +755,11 @@
   }
 
   function startChallenge() {
-    if (!allCleared()) { flash('엔딩을 본 뒤 열립니다'); return; }
+    if (!allCleared()) { flash(tr('엔딩을 본 뒤 열립니다', 'Unlocks after the ending')); return; }
     S.challenge = { left: TUNING.challengeClaps, used: 0 };
     startLevel(0);
   }
-  function challengeButtonRect() { return { x: VIEW_W / 2 - 140, y: 528, w: 280, h: 30 }; }
+  function challengeButtonRect() { return { x: VIEW_W / 2 - 170, y: 528, w: 340, h: 30 }; }
 
   function settingsButtonRect() { return { x: VIEW_W - 90, y: 16, w: 70, h: 28 }; }
 
@@ -839,7 +846,7 @@
         }
       }
       updateCamera(true);
-      flash('체크포인트에서 다시 시작');
+      flash(tr('체크포인트에서 다시 시작', 'Restarting from checkpoint'));
       if (cp.alarm) { startAlarm(true); S.alarmT = 2.5; }
     }
     // 발각·소음 기록은 재시작해도 유지된다 (별 평가 공정성)
@@ -853,7 +860,7 @@
   function clap() {
     if (S.clapCd > 0) return;
     if (S.challenge) {
-      if (S.challenge.left <= 0) { if (S.msgT <= 0) { flash('박수가 남지 않았다 — 숨 고르기와 돌로 버텨라'); Sfx.locked(); } return; }
+      if (S.challenge.left <= 0) { if (S.msgT <= 0) { flash(tr('박수가 남지 않았다 — 숨 고르기와 돌로 버텨라', 'No claps left — get by with breathing and stones')); Sfx.locked(); } return; }
       S.challenge.left--;
       S.challenge.used++;
     }
@@ -894,9 +901,9 @@
 
   function throwStone(wx, wy) {
     const p = S.player;
-    if (p.stones <= 0) { flash('돌이 없습니다'); return; }
+    if (p.stones <= 0) { flash(tr('돌이 없습니다', 'No stones left')); return; }
     const land = stoneLanding(wx, wy);
-    if (land.d < TUNING.stoneMin) { flash('너무 가깝습니다 — 더 멀리 조준하세요'); return; }
+    if (land.d < TUNING.stoneMin) { flash(tr('너무 가깝습니다 — 더 멀리 조준하세요', 'Too close — aim farther away')); return; }
     p.stones--;
     S.stats.stonesThrown++;
     S.stones.push({ sx: p.x, sy: p.y, ex: land.x, ey: land.y, t: 0, dur: 0.25 + land.d / 700 });
@@ -976,7 +983,7 @@
         p.treasure++;
         Sfx.pickup();
         const left = S.treasures.filter((x) => !x.taken).length;
-        flash(left ? `보물 획득! 남은 보물 ${left}개 · 체크포인트 저장` : '모든 보물을 훔쳤다! 출구로!');
+        flash(left ? tr(`보물 획득! 남은 보물 ${left}개 · 체크포인트 저장`, `Treasure taken! ${left} left · checkpoint saved`) : tr('모든 보물을 훔쳤다! 출구로!', 'All treasure stolen! To the exit!'));
         S.slowT = 0.45;
         emitPulse(t.x, t.y, 150, 'treasure', { fade: 1.2, ringAlpha: 1, ringWidth: 3, wallAlpha: 0.6, speed: 260 });
         saveCheckpoint();
@@ -987,16 +994,16 @@
       if (!s.taken && dist(p.x, p.y, s.x, s.y) < 18) {
         s.taken = true;
         p.stones += 2;
-        flash('돌 2개 획득');
+        flash(tr('돌 2개 획득', 'Picked up 2 stones'));
         Sfx.stone(1, 0);
       }
     }
     for (const e of S.exits) {
       if (dist(p.x, p.y, e.x, e.y) >= 18) continue;
       const left = S.treasures.filter((x) => !x.taken).length;
-      if (e.sealed) { if (S.msgT <= 0) { flash('이 출구는 봉쇄됐다 — 다른 출구로!'); Sfx.locked(); } }
+      if (e.sealed) { if (S.msgT <= 0) { flash(tr('이 출구는 봉쇄됐다 — 다른 출구로!', 'This exit is sealed — find the other one!')); Sfx.locked(); } }
       else if (left === 0) { startExit(e); return; }
-      else if (S.msgT <= 0) { flash(`출구가 잠겨 있습니다 — 보물 ${left}개 남음`); Sfx.locked(); }
+      else if (S.msgT <= 0) { flash(tr(`출구가 잠겨 있습니다 — 보물 ${left}개 남음`, `The exit is locked — ${left} treasure left`)); Sfx.locked(); }
     }
   }
 
@@ -1068,8 +1075,8 @@
     Sfx.alert(panFor(gd.x));
     // 동료를 부르는 외침
     emitPulse(gd.x, gd.y, TUNING.guardShoutR, 'guard', { sound: 'shout', source: gd, fade: 1.0, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.35, cue: 900 });
-    flash(gd.blind ? (gd.heardKind === 'touch' ? '파수꾼과 몸이 부딪혔다!' : '파수꾼이 움직임을 느꼈다! 멀어진 뒤 멈춰라!') : '발각됐다! 시야를 끊고 도망쳐!');
-    caption('shout', '경비원의 외침!', gd.x, gd.y);
+    flash(gd.blind ? (gd.heardKind === 'touch' ? tr('파수꾼과 몸이 부딪혔다!', 'You bumped into the Sentinel!') : tr('파수꾼이 움직임을 느꼈다! 멀어진 뒤 멈춰라!', 'The Sentinel sensed you move! Get away, then freeze!')) : tr('발각됐다! 시야를 끊고 도망쳐!', 'Spotted! Break line of sight and run!'));
+    caption('shout', tr('경비원의 외침!', 'Guard shouts!'), gd.x, gd.y);
   }
 
   // 맹인 파수꾼: 주기적으로 박수를 쳐서, 파동이 닿는 순간 움직이는 것을 "본다"
@@ -1082,7 +1089,7 @@
       gd.echo = { t0: S.time, prevR: 0 };
       const v = volFor(gd.x, gd.y);
       Sfx.guardClap(Math.max(0.25, v), panFor(gd.x));
-      caption('g' + S.guards.indexOf(gd), '파수꾼의 박수 — 멈춰라', gd.x, gd.y);
+      caption('g' + S.guards.indexOf(gd), tr('파수꾼의 박수 — 멈춰라', "Sentinel's clap — freeze"), gd.x, gd.y);
     }
     if (!gd.echo) return;
     const r = (S.time - gd.echo.t0) * TUNING.pulseSpeed;
@@ -1097,7 +1104,7 @@
         gd.lostT = 0;
         gd.predicted = false;
         guardRouteTo(gd, p.x, p.y);
-      } else showTip('stillsafe', '파수꾼의 파동이 당신을 스쳤지만, 멈춰 있었기에 들키지 않았다.');
+      } else showTip('stillsafe', tr('파수꾼의 파동이 당신을 스쳤지만, 멈춰 있었기에 들키지 않았다.', "The Sentinel's wave passed over you, but you were still — unseen."));
     }
     gd.echo.prevR = r;
     if (r > TUNING.blindR) gd.echo = null;
@@ -1127,7 +1134,7 @@
           enterChase(gd);
           gd.lostT = 0;
           guardRouteTo(gd, p.x, p.y);
-          showTip('blindtouch', '파수꾼은 부딪힌 것을 느낀다. 멈춰 서되, 그의 길목에서는 비켜서라.');
+          showTip('blindtouch', tr('파수꾼은 부딪힌 것을 느낀다. 멈춰 서되, 그의 길목에서는 비켜서라.', 'The Sentinel feels what he bumps into. Freeze — but never on his path.'));
         }
       }
       if (sees && gd.suspicion < 0.01) gd.suspStart = S.time;
@@ -1171,7 +1178,7 @@
             gd.suspicion = 0.5;
             gd.icon = '?';
             gd.iconT = S.time;
-            flash('경비원이 당신을 놓쳤다');
+            flash(tr('경비원이 당신을 놓쳤다', 'The guard lost you'));
           }
         }
         if (d < TUNING.catchDist + PLAYER_R && (sees || gd.blind)) { caught(gd); return; }
@@ -1241,7 +1248,7 @@
           if (gravel) r *= 1.6;
           emitPulse(gd.x, gd.y, r, 'guard', { fade: 0.8, ringAlpha: 0.75, ringWidth: 2, wallAlpha: 0.45, cue: 640 });
           const v = volFor(gd.x, gd.y);
-          if (v > 0) { Sfx.guardStep(v, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), gd.state === 'chase' ? '경비원이 달려온다' : '경비원 발소리', gd.x, gd.y); }
+          if (v > 0) { Sfx.guardStep(v, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), gd.state === 'chase' ? tr('경비원이 달려온다', 'Guard running') : tr('경비원 발소리', 'Guard footsteps'), gd.x, gd.y); }
         }
       } else {
         // 서 있는 경비원도 가끔 몸을 움직이며 작은 소리를 낸다
@@ -1250,7 +1257,7 @@
           gd.idleT = 2.2 + Math.random() * 1.8;
           emitPulse(gd.x, gd.y, 46, 'guard', { fade: 0.7, ringAlpha: 0.65, ringWidth: 2, wallAlpha: 0.35, speed: 150, cue: 500 });
           const v = volFor(gd.x, gd.y);
-          if (v > 0) { Sfx.guardStep(v * 0.5, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), '경비원이 서 있다', gd.x, gd.y); }
+          if (v > 0) { Sfx.guardStep(v * 0.5, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), tr('경비원이 서 있다', 'Guard standing'), gd.x, gd.y); }
         }
       }
       if (gd.icon && gd.state === 'patrol' && S.time - gd.iconT > 1.5) gd.icon = '';
@@ -1265,7 +1272,7 @@
         t.humT = TUNING.humEvery;
         emitPulse(t.x, t.y, TUNING.humR, 'treasure', { fade: 0.5, ringAlpha: 0.7, ringWidth: 2, wallAlpha: 0, speed: 90, cue: 900 });
         const v = volFor(t.x, t.y);
-        if (v > 0.03) { Sfx.treasureHum(v, panFor(t.x)); caption('t' + S.treasures.indexOf(t), '보물 울림', t.x, t.y); }
+        if (v > 0.03) { Sfx.treasureHum(v, panFor(t.x)); caption('t' + S.treasures.indexOf(t), tr('보물 울림', 'Treasure hum'), t.x, t.y); }
       }
     }
     for (const e of S.exits) {
@@ -1277,7 +1284,7 @@
         emitPulse(e.x, e.y, open ? TUNING.humR * 2.5 : TUNING.humR, 'exit', { fade: 0.5, ringAlpha: open ? 0.7 : 0.4, wallAlpha: open ? 0.3 : 0, speed: open ? 140 : 70, cue: open ? 5000 : 900 });
         const v = volFor(e.x, e.y);
         if (v > 0.03 || open) Sfx.exitHum(Math.max(v, open ? 0.3 : 0), panFor(e.x));
-        if (open || v > 0.2) caption('exit' + S.exits.indexOf(e), '출구 울림', e.x, e.y);
+        if (open || v > 0.2) caption('exit' + S.exits.indexOf(e), tr('출구 울림', 'Exit hum'), e.x, e.y);
       }
     }
   }
@@ -1293,7 +1300,7 @@
       S.maskFlashed = false;
       emitPulse(b.x, b.y, TUNING.bellR, 'bell', { fade: 2.6, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.8, reveals: true, revealGuards: false, remember: true, speed: 420, cue: 5000 });
       Sfx.bell(clamp(volFor(b.x, b.y) + 0.3, 0, 1), panFor(b.x));
-      caption('bell', '종소리 — 3초간 당신의 소리가 묻힌다', b.x, b.y);
+      caption('bell', tr('종소리 — 3초간 당신의 소리가 묻힌다', 'Bell — your sounds are masked for 3 s'), b.x, b.y);
     }
   }
 
@@ -1306,11 +1313,11 @@
       S.exits[i].sealed = true;
       const sealed = S.exits[i];
       Sfx.clang(panFor(sealed.x));
-      caption('seal', '철문이 닫히는 소리', sealed.x, sealed.y);
+      caption('seal', tr('철문이 닫히는 소리', 'An iron gate slams shut'), sealed.x, sealed.y);
       S.exits.forEach((e) => { if (!e.sealed) e.humT = 0.3; });
-      flash('경보! 출구 하나가 봉쇄됐다 — 열린 출구의 울림을 들어라');
+      flash(tr('경보! 출구 하나가 봉쇄됐다 — 열린 출구의 울림을 들어라', 'Alarm! One exit is sealed — listen for the open one'));
       saveCheckpoint();
-    } else if (!restoring) flash('경보! 경비원들이 몰려온다 — 출구로!');
+    } else if (!restoring) flash(tr('경보! 경비원들이 몰려온다 — 출구로!', 'Alarm! Guards are converging — run for the exit!'));
   }
 
   function updateAlarm(dt) {
@@ -1319,7 +1326,7 @@
     if (S.alarmT <= 0) {
       S.alarmT = TUNING.alarmEvery;
       Sfx.siren();
-      caption('alarm', '경보 사이렌 — 경비원들이 모여든다', S.player.x, S.player.y);
+      caption('alarm', tr('경보 사이렌 — 경비원들이 모여든다', 'Alarm siren — guards converging'), S.player.x, S.player.y);
       const p = S.player;
       for (const gd of S.guards) {
         if (gd.state === 'chase') continue;
@@ -1343,23 +1350,23 @@
     const p = S.player, tu = S.tutorial, li = S.levelIndex;
     const tile = tileAt(p.x, p.y);
     if (li === 0) {
-      if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', S.isTouch ? '벽이 보였나요? 왼쪽을 끌어 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.' : '벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.'); }
-      if (!tu.clapped && S.levelTime > 2.5) showTip('clap', S.isTouch ? '오른쪽 아래 박수 버튼을 눌러 보세요.' : 'Space — 어둠 속에서 박수를 쳐 보세요.');
-      if (S.levelTime > 14 && S.treasures.some((t) => !t.taken && !t.known)) showTip('find', '금빛 링과 소리(헤드폰 권장), 화면 가장자리의 금색 삼각형이 보물 방향입니다.');
-      if (S.treasures.every((t) => t.taken)) showTip('exit', '출구가 열렸습니다. 초록 울림을 따라가세요.');
+      if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', S.isTouch ? tr('벽이 보였나요? 왼쪽을 끌어 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Drag on the left to move. Walls you have seen stay faintly remembered.') : tr('벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Move with WASD. Walls you have seen stay faintly remembered.')); }
+      if (!tu.clapped && S.levelTime > 2.5) showTip('clap', S.isTouch ? tr('오른쪽 아래 박수 버튼을 눌러 보세요.', 'Press the clap button at the bottom right.') : tr('Space — 어둠 속에서 박수를 쳐 보세요.', 'Space — clap in the dark.'));
+      if (S.levelTime > 14 && S.treasures.some((t) => !t.taken && !t.known)) showTip('find', tr('금빛 링과 소리(헤드폰 권장), 화면 가장자리의 금색 삼각형이 보물 방향입니다.', 'Golden rings, the hum (headphones!) and gold triangles at the screen edge point to treasure.'));
+      if (S.treasures.every((t) => t.taken)) showTip('exit', tr('출구가 열렸습니다. 초록 울림을 따라가세요.', 'The exit is open. Follow the green hum.'));
     }
     // L2: 고정 경비원을 한 번 비춰 시야를 반드시 보여 준다
     if (S.level.introReveal && S.levelTime > 0.8 && S.levelTime < 4.5) {
       for (const gd of S.guards) if (gd.path.length === 1) gd.seenT = S.time;
     }
-    if (S.level.chaseTip && S.levelTime > 1.2) showTip('chaseTip', '보랏빛 물결은 커튼입니다. 추격당하면 모퉁이를 돌아 커튼 속으로 숨으세요.');
-    if (S.guards.some((gd) => S.time - gd.seenT < 0.1)) showTip('cone', '붉은 부채꼴은 경비원의 시야입니다. 등 뒤는 안전하고, 가까우면 발소리를 듣습니다.');
-    if (S.guards.some((gd) => gd.blind) && S.levelTime > 1) showTip('blindIntro', '붉고 큰 파동이 오면 멈추세요. 파수꾼은 움직이는 것만 봅니다. 그의 박수는 당신의 등불이기도 합니다.');
-    if (tile === 2) showTip('gravel', '자갈: 살금살금 걸어도 시끄럽습니다.');
-    if (tile === 3) showTip('curtain', '커튼 속: 경비원이 같은 칸에 들어오지 않는 한 보이지 않습니다.');
-    if (tile === 4) showTip('marble', (S.isTouch ? '화면을 탭해 벽을 겨누고' : '마우스로 벽을 겨누고') + ' 박수 — 소리가 그 벽에서 난 것처럼 들립니다. 원 안의 경비원만 속습니다.');
-    if (S.bell && S.maskT > 0) showTip('mask', '종이 울리는 동안 당신의 발소리와 박수는 들리지 않습니다. 돌은 예외!');
-    if (p.stones > 0 && S.levelIndex === 2) showTip('stone', S.isTouch ? '돌 버튼을 누른 뒤 원하는 곳을 탭하면 던집니다.' : '마우스 클릭으로 돌을 던집니다. 착지점 원을 확인하세요.');
+    if (S.level.chaseTip && S.levelTime > 1.2) showTip('chaseTip', tr('보랏빛 물결은 커튼입니다. 추격당하면 모퉁이를 돌아 커튼 속으로 숨으세요.', 'Purple ripples are curtains. When chased, round a corner and hide inside one.'));
+    if (S.guards.some((gd) => S.time - gd.seenT < 0.1)) showTip('cone', tr('붉은 부채꼴은 경비원의 시야입니다. 등 뒤는 안전하고, 가까우면 발소리를 듣습니다.', "The red cone is a guard's sight. Behind him is safe, but up close he hears footsteps."));
+    if (S.guards.some((gd) => gd.blind) && S.levelTime > 1) showTip('blindIntro', tr('붉고 큰 파동이 오면 멈추세요. 파수꾼은 움직이는 것만 봅니다. 그의 박수는 당신의 등불이기도 합니다.', 'When a big red wave comes, freeze. The Sentinel only sees what moves. His claps light your way too.'));
+    if (tile === 2) showTip('gravel', tr('자갈: 살금살금 걸어도 시끄럽습니다.', 'Gravel: loud even when sneaking.'));
+    if (tile === 3) showTip('curtain', tr('커튼 속: 경비원이 같은 칸에 들어오지 않는 한 보이지 않습니다.', 'Inside a curtain: invisible unless a guard steps into your tile.'));
+    if (tile === 4) showTip('marble', tr((S.isTouch ? '화면을 탭해 벽을 겨누고' : '마우스로 벽을 겨누고') + ' 박수 — 소리가 그 벽에서 난 것처럼 들립니다. 원 안의 경비원만 속습니다.', (S.isTouch ? 'Tap to aim at a wall' : 'Aim at a wall with the mouse') + ' and clap — it sounds as if it came from that wall. Only guards inside the circle are fooled.'));
+    if (S.bell && S.maskT > 0) showTip('mask', tr('종이 울리는 동안 당신의 발소리와 박수는 들리지 않습니다. 돌은 예외!', 'While the bell rings, your steps and claps go unheard. Stones are the exception!'));
+    if (p.stones > 0 && S.levelIndex === 2) showTip('stone', S.isTouch ? tr('돌 버튼을 누른 뒤 원하는 곳을 탭하면 던집니다.', 'Press the stone button, then tap where to throw.') : tr('마우스 클릭으로 돌을 던집니다. 착지점 원을 확인하세요.', 'Click to throw a stone. Watch the landing circle.'));
   }
 
   function updateTension(dt) {
@@ -1385,30 +1392,30 @@
     let reason, tip;
     const k = S.time - gd.heardT < 10 ? gd.heardKind : null;
     if (S.time - gd.suspStart < 1.0) {
-      reason = '모퉁이에서 경비원과 정면으로 마주쳤습니다.';
-      tip = '모퉁이를 돌기 전에 붉은 발소리가 가까운지 확인하세요. 멈춰서 Shift를 누르면 숨소리로 주변을 느낄 수 있습니다.';
+      reason = tr('모퉁이에서 경비원과 정면으로 마주쳤습니다.', 'You ran into a guard face to face at a corner.');
+      tip = tr('모퉁이를 돌기 전에 붉은 발소리가 가까운지 확인하세요. 멈춰서 Shift를 누르면 숨소리로 주변을 느낄 수 있습니다.', 'Before turning a corner, check for close red footsteps. Stop and hold Shift to sense your surroundings by breath.');
     } else if (k === 'echo') {
-      reason = '파수꾼의 박수 파동이 움직이는 당신을 비췄습니다.';
-      tip = '파수꾼이 박수를 치면(크고 붉은 파동) 멈추세요. 멈춘 것은 보이지 않습니다 — 단, 그의 길목만은 비켜서서.';
+      reason = tr('파수꾼의 박수 파동이 움직이는 당신을 비췄습니다.', "The Sentinel's clap caught you moving.");
+      tip = tr('파수꾼이 박수를 치면(크고 붉은 파동) 멈추세요. 멈춘 것은 보이지 않습니다 — 단, 그의 길목만은 비켜서서.', 'When the Sentinel claps (big red wave), freeze. Still things are invisible — just not on his path.');
     } else if (k === 'touch') {
-      reason = '파수꾼의 순찰로 위에 서 있다가 몸이 부딪혔습니다.';
-      tip = '파수꾼은 멈춘 것은 못 보지만 부딪힌 것은 느낍니다. 그는 바깥 벽을 따라 돕니다 — 멈출 때는 회랑 안쪽 줄로 비켜서세요.';
+      reason = tr('파수꾼의 순찰로 위에 서 있다가 몸이 부딪혔습니다.', 'You stood on the Sentinel\'s path and he bumped into you.');
+      tip = tr('파수꾼은 멈춘 것은 못 보지만 부딪힌 것은 느낍니다. 그는 바깥 벽을 따라 돕니다 — 멈출 때는 회랑 안쪽 줄로 비켜서세요.', 'He cannot see still things but feels what he bumps. He walks along the outer wall — freeze on the inner lane.');
     } else if (k === 'alarm') {
-      reason = '경보를 듣고 몰려온 경비원에게 발견됐습니다.';
-      tip = '경보 중에는 경비원이 5초마다 당신 위치로 모입니다. 멈추지 말고 출구로, 막히면 커튼 뒤로.';
+      reason = tr('경보를 듣고 몰려온 경비원에게 발견됐습니다.', 'A guard drawn by the alarm found you.');
+      tip = tr('경보 중에는 경비원이 5초마다 당신 위치로 모입니다. 멈추지 말고 출구로, 막히면 커튼 뒤로.', 'During the alarm guards converge on you every 5 s. Keep moving to the exit; if blocked, hide in a curtain.');
     } else if (k && k !== 'sight' && SOUND_NAME[k]) {
-      reason = `경비원이 당신의 ${SOUND_NAME[k]}를 듣고 다가와 발견했습니다.`;
+      reason = tr(`경비원이 당신의 ${SOUND_NAME[k]}를 듣고 다가와 발견했습니다.`, `A guard heard your ${SOUND_NAME[k]}, came over and found you.`);
       tip = {
-        step: '경비원 근처에서는 Shift로 살금살금 걸으세요. 발소리가 훨씬 작아집니다.',
-        gravel: '자갈 바닥은 살금살금 걸어도 시끄럽습니다. 경비원이 멀어졌을 때 건너세요.',
-        clap: '박수는 멀리까지 들립니다. 경비원 발소리(붉은 파동)가 멀 때 치세요.',
-        stone: '돌은 자신과 멀리, 경비원이 와도 괜찮은 곳에 던지세요.',
-        shout: '한 명에게 들키면 동료가 몰려옵니다. 시야를 끊고 커튼 뒤에 숨으세요.',
-        alarm: '경보 중에는 경비원이 당신 위치로 계속 모입니다. 보물을 들기 전에 탈출 경로를 확인하세요.',
+        step: tr('경비원 근처에서는 Shift로 살금살금 걸으세요. 발소리가 훨씬 작아집니다.', 'Near guards, hold Shift to sneak. Your steps get much quieter.'),
+        gravel: tr('자갈 바닥은 살금살금 걸어도 시끄럽습니다. 경비원이 멀어졌을 때 건너세요.', 'Gravel is loud even when sneaking. Cross when guards are far away.'),
+        clap: tr('박수는 멀리까지 들립니다. 경비원 발소리(붉은 파동)가 멀 때 치세요.', 'Claps carry far. Clap when guard footsteps (red waves) are distant.'),
+        stone: tr('돌은 자신과 멀리, 경비원이 와도 괜찮은 곳에 던지세요.', 'Throw stones far from yourself, where a visiting guard does no harm.'),
+        shout: tr('한 명에게 들키면 동료가 몰려옵니다. 시야를 끊고 커튼 뒤에 숨으세요.', 'One guard spotting you calls the others. Break sight and hide in a curtain.'),
+        alarm: tr('경보 중에는 경비원이 당신 위치로 계속 모입니다. 보물을 들기 전에 탈출 경로를 확인하세요.', 'During the alarm guards keep converging on you. Plan your escape before taking the treasure.'),
       }[k];
     } else {
-      reason = '경비원의 시야에 들어갔습니다.';
-      tip = '박수로 경비원이 어느 쪽을 보는지 확인하세요. 추격당하면 모퉁이를 돌아 시야를 끊거나 커튼 뒤에 숨으세요.';
+      reason = tr('경비원의 시야에 들어갔습니다.', "You walked into a guard's sight.");
+      tip = tr('박수로 경비원이 어느 쪽을 보는지 확인하세요. 추격당하면 모퉁이를 돌아 시야를 끊거나 커튼 뒤에 숨으세요.', 'Clap to see which way guards face. When chased, round a corner to break sight or hide in a curtain.');
     }
     S.caughtInfo = { gd, reason, tip, x: gd.x, y: gd.y };
     S.ghostReplay = S.ghost.slice();
@@ -1417,10 +1424,12 @@
 
   function copyResult() {
     const st = S.stats;
-    const msg = (S.challenge ? `[세 번의 박수 ${S.challenge.used}/${TUNING.challengeClaps}] ` : '') + `메아리 도둑 ${'★'.repeat(st.stars)}${'☆'.repeat(3 - st.stars)} ${S.levelIndex + 1}. ${S.level.name} · ${st.time.toFixed(1)}초 · 소음 ${Math.round(st.noise)} · 발각 ${st.spotted}${SETTINGS.hard ? ' · 하드' : ''}`;
+    const msg = SETTINGS.lang === 'en'
+      ? (S.challenge ? `[Three Claps ${S.challenge.used}/${TUNING.challengeClaps}] ` : '') + `Echo Thief ${'★'.repeat(st.stars)}${'☆'.repeat(3 - st.stars)} ${S.levelIndex + 1}. ${lvName(S.level)} · ${st.time.toFixed(1)}s · noise ${Math.round(st.noise)} · spotted ${st.spotted}${SETTINGS.hard ? ' · hard' : ''}`
+      : (S.challenge ? `[세 번의 박수 ${S.challenge.used}/${TUNING.challengeClaps}] ` : '') + `메아리 도둑 ${'★'.repeat(st.stars)}${'☆'.repeat(3 - st.stars)} ${S.levelIndex + 1}. ${S.level.name} · ${st.time.toFixed(1)}초 · 소음 ${Math.round(st.noise)} · 발각 ${st.spotted}${SETTINGS.hard ? ' · 하드' : ''}`;
     try {
-      navigator.clipboard.writeText(msg).then(() => flash('결과를 복사했습니다'), () => flash('복사할 수 없습니다'));
-    } catch (e) { flash('복사할 수 없습니다'); }
+      navigator.clipboard.writeText(msg).then(() => flash(tr('결과를 복사했습니다', 'Result copied')), () => flash(tr('복사할 수 없습니다', 'Could not copy')));
+    } catch (e) { flash(tr('복사할 수 없습니다', 'Could not copy')); }
   }
 
   function startExit(e) {
@@ -1533,8 +1542,8 @@
     g.fillStyle = '#000';
     g.fillRect(0, 0, VIEW_W, VIEW_H);
     if (S.isTouch && window.innerHeight > window.innerWidth * 1.1) {
-      text('기기를 가로로 돌려 주세요', VIEW_W / 2, VIEW_H / 2 - 20, 40, [255, 255, 255], 'center', 1, 'bold');
-      text('메아리 도둑은 가로 화면에서 플레이합니다', VIEW_W / 2, VIEW_H / 2 + 40, 22, COLORS.player, 'center', 0.8);
+      text(tr('기기를 가로로 돌려 주세요', 'Please rotate your device'), VIEW_W / 2, VIEW_H / 2 - 20, 40, [255, 255, 255], 'center', 1, 'bold');
+      text(tr('메아리 도둑은 가로 화면에서 플레이합니다', 'Echo Thief is played in landscape'), VIEW_W / 2, VIEW_H / 2 + 40, 22, COLORS.player, 'center', 0.8);
       return;
     }
     if (S.screen === 'title') { renderTitle(); return; }
@@ -1936,12 +1945,20 @@
     }
   }
 
-  function text(str, x, y, size, col, align = 'center', alpha = 1, weight = '') {
+  // 너무 긴 문장(영어 등)은 화면(또는 maxW) 폭에 맞게 글자를 줄인다. 그린 폭을 돌려준다.
+  function text(str, x, y, size, col, align = 'center', alpha = 1, weight = '', maxW = VIEW_W - 30) {
     g.font = `${weight} ${size}px "Noto Sans KR", system-ui, sans-serif`;
+    let w = g.measureText(str).width;
+    if (w > maxW) {
+      size = Math.max(9, Math.floor(size * maxW / w));
+      g.font = `${weight} ${size}px "Noto Sans KR", system-ui, sans-serif`;
+      w = g.measureText(str).width;
+    }
     g.textAlign = align;
     g.textBaseline = 'middle';
     g.fillStyle = rgba(col, alpha);
-    g.fillText(str, x, y);
+    g.fillText(str, x, y, maxW);
+    return Math.min(w, maxW);
   }
 
   function renderHUD() {
@@ -1954,14 +1971,16 @@
     g.moveTo(0, HUD_H - 0.5);
     g.lineTo(VIEW_W, HUD_H - 0.5);
     g.stroke();
-    text(`${S.levelIndex + 1}. ${L.name}`, 14, 17, 15, [200, 220, 230], 'left', 0.9, 'bold');
-    text(`보물 ${p.treasure}/${S.treasures.length}`, 230, 17, 15, COLORS.treasure, 'left');
-    text(`돌 ${p.stones}`, 330, 17, 15, COLORS.stone, 'left');
+    // 항목을 글자 폭에 맞춰 왼쪽부터 차례로 놓는다 (언어마다 길이가 달라서)
+    let hx = Math.max(230, 14 + text(`${S.levelIndex + 1}. ${lvName(L)}`, 14, 17, 15, [200, 220, 230], 'left', 0.9, 'bold', 220) + 24);
+    hx += text(`${tr('보물', 'Loot')} ${p.treasure}/${S.treasures.length}`, hx, 17, 15, COLORS.treasure, 'left') + 22;
+    hx += text(`${tr('돌', 'Stones')} ${p.stones}`, hx, 17, 15, COLORS.stone, 'left') + 22;
     // 박수 쿨다운
     const cdk = 1 - S.clapCd / TUNING.clapCooldown;
-    text(S.challenge ? `박수 ${S.challenge.left}` : '박수', 395, 17, 15, S.challenge && S.challenge.left <= 0 ? COLORS.guard : COLORS.player, 'left', cdk >= 1 ? 1 : 0.4);
+    hx += 6 + text(S.challenge ? `${tr('박수', 'Clap')} ${S.challenge.left}` : tr('박수', 'Clap'), hx, 17, 15, S.challenge && S.challenge.left <= 0 ? COLORS.guard : COLORS.player, 'left', cdk >= 1 ? 1 : 0.4);
     g.fillStyle = rgba(COLORS.player, 0.2);
-    const cbx = S.challenge ? 452 : 432, cbw = S.challenge ? 36 : 40;
+    const cbx = hx, cbw = 40;
+    hx += cbw + 22;
     g.fillRect(cbx, 13, cbw, 8);
     g.fillStyle = rgba(COLORS.player, 0.9);
     g.fillRect(cbx, 13, cbw * cdk, 8);
@@ -1969,28 +1988,30 @@
     const age = S.time - S.lastNoise.t;
     const nk = clamp(1 - age / 1.5, 0, 1);
     const ncol = S.lastNoise.heard ? COLORS.guard : COLORS.player;
-    text('소음', 500, 17, 15, ncol, 'left', 0.5 + 0.5 * nk);
+    hx += 6 + text(tr('소음', 'Noise'), hx, 17, 15, ncol, 'left', 0.5 + 0.5 * nk);
     g.fillStyle = 'rgba(255,255,255,0.08)';
-    g.fillRect(537, 13, 80, 8);
+    g.fillRect(hx, 13, 80, 8);
     g.fillStyle = rgba(ncol, 0.3 + 0.7 * nk);
-    g.fillRect(537, 13, 80 * clamp(S.lastNoise.r / TUNING.clapR, 0, 1) * (0.3 + 0.7 * nk), 8);
-    if (S.lastNoise.heard && nk > 0) text('들렸다!', 624, 17, 13, COLORS.guard, 'left', nk);
+    g.fillRect(hx, 13, 80 * clamp(S.lastNoise.r / TUNING.clapR, 0, 1) * (0.3 + 0.7 * nk), 8);
+    hx += 87;
+    if (S.lastNoise.heard && nk > 0) text(tr('들렸다!', 'Heard!'), hx, 17, 13, COLORS.guard, 'left', nk);
+    hx += 62;
     // 누적 소음 / 목표
     const over = S.stats.noise > S.noisePar;
-    if (S.levelIndex > 0) text(`누적 ${Math.round(S.stats.noise)} / ${S.noisePar}`, 690, 17, 13, over ? [255, 140, 120] : [170, 190, 200], 'left', 0.8);
+    if (S.levelIndex > 0) text(`${tr('누적', 'Total')} ${Math.round(S.stats.noise)} / ${S.noisePar}`, Math.max(690, hx), 17, 13, over ? [255, 140, 120] : [170, 190, 200], 'left', 0.8);
     text(`${S.levelTime.toFixed(1)}s`, VIEW_W - 14, 17, 15, [200, 220, 230], 'right', 0.8);
     if (Sfx.muted) text('🔇', VIEW_W - 70, 17, 13, [200, 200, 200], 'right', 0.6);
-    if (p.hidden) text('커튼 뒤에 숨음', VIEW_W / 2, VIEW_H - 24, 14, COLORS.curtain, 'center', 0.8);
-    else if (p.sneaking) text(p.moving ? '살금살금' : '숨 고르기', VIEW_W / 2, VIEW_H - 24, 14, COLORS.player, 'center', 0.6);
+    if (p.hidden) text(tr('커튼 뒤에 숨음', 'Hidden in curtain'), VIEW_W / 2, VIEW_H - 24, 14, COLORS.curtain, 'center', 0.8);
+    else if (p.sneaking) text(p.moving ? tr('살금살금', 'Sneaking') : tr('숨 고르기', 'Holding breath'), VIEW_W / 2, VIEW_H - 24, 14, COLORS.player, 'center', 0.6);
     if (S.bell) {
       const k = 1 - S.bell.t / S.bell.every;
       const masked = S.maskT > 0;
-      text(masked ? '종소리 — 지금은 들리지 않는다!' : '종', 14, HUD_H + 18, 13, COLORS.bell, 'left', masked ? 1 : 0.7, masked ? 'bold' : '');
+      const bw = text(masked ? tr('종소리 — 지금은 들리지 않는다!', 'Bell — you cannot be heard now!') : tr('종', 'Bell'), 14, HUD_H + 18, 13, COLORS.bell, 'left', masked ? 1 : 0.7, masked ? 'bold' : '');
       if (!masked) {
         g.fillStyle = rgba(COLORS.bell, 0.15);
-        g.fillRect(36, HUD_H + 14, 100, 6);
+        g.fillRect(22 + bw, HUD_H + 14, 100, 6);
         g.fillStyle = rgba(COLORS.bell, 0.8);
-        g.fillRect(36, HUD_H + 14, 100 * k, 6);
+        g.fillRect(22 + bw, HUD_H + 14, 100 * k, 6);
       }
     }
     if (S.alarm) {
@@ -2015,9 +2036,9 @@
     if (S.isTouch && S.screen === 'play') renderTouchControls();
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, HUD_H + 34, 19, [255, 255, 255], 'center', Math.min(1, S.msgT));
     if (S.screen === 'play' && S.levelTime < 9 && L.hint && !(S.levelIndex === 0 && S.tip && S.time - S.tip.t < 6)) {
-      text(S.isTouch ? L.hint.replace('Space로', '박수 버튼으로').replace('Shift로', '조이스틱을 살짝 기울여').replace('클릭해서', '돌 버튼을 누르고 탭해서') : L.hint, VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85);
+      text(S.isTouch ? lvHint(L).replace('Space로', '박수 버튼으로').replace('Shift로', '조이스틱을 살짝 기울여').replace('클릭해서', '돌 버튼을 누르고 탭해서').replace('Press Space', 'Press the clap button').replace('hold Shift', 'tilt the joystick slightly').replace('Click to throw', 'Use the stone button to throw') : lvHint(L), VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85);
     }
-    if (S.screen === 'play' && !S.isTouch) text('Esc 메뉴·설정 · R 재시작 · M 소리', VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
+    if (S.screen === 'play' && !S.isTouch) text(tr('Esc 메뉴·설정 · R 재시작 · M 소리', 'Esc menu · R restart · M mute'), VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
   }
 
   function renderCaptions() {
@@ -2051,7 +2072,7 @@
       g.arc(S.touchOrigin.x + S.touchMove.dx, S.touchOrigin.y + S.touchMove.dy, 18, 0, Math.PI * 2);
       g.fill();
     } else {
-      text('왼쪽을 끌어 이동 · 살짝 = 살금살금', 20, VIEW_H - 110, 12, [180, 190, 200], 'left', 0.5);
+      text(tr('왼쪽을 끌어 이동 · 살짝 = 살금살금', 'Drag left side to move · gently = sneak'), 20, VIEW_H - 110, 12, [180, 190, 200], 'left', 0.5);
     }
     const btn = (b, label, on) => {
       g.fillStyle = on ? rgba(COLORS.player, 0.35) : 'rgba(255,255,255,0.06)';
@@ -2063,8 +2084,8 @@
       g.stroke();
       text(label, b.x, b.y, 15, [230, 250, 255], 'center', 0.9, 'bold');
     };
-    btn(T.clap, '박수', S.clapCd <= 0);
-    if (S.player.stones > 0) btn(T.stone, S.stoneArmed ? '탭→' : `돌 ${S.player.stones}`, S.stoneArmed);
+    btn(T.clap, tr('박수', 'Clap'), S.clapCd <= 0);
+    if (S.player.stones > 0) btn(T.stone, S.stoneArmed ? tr('탭→', 'Tap→') : `${tr('돌', 'Stone')} ${S.player.stones}`, S.stoneArmed);
     btn(T.pause, 'Ⅱ', false);
   }
 
@@ -2117,11 +2138,11 @@
     panel(230);
     const L = S.level;
     text(`LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, COLORS.player, 'center', 0.8);
-    text(L.name, VIEW_W / 2, VIEW_H / 2 - 35, 36, [255, 255, 255], 'center', 1, 'bold');
+    text(lvName(L), VIEW_W / 2, VIEW_H / 2 - 35, 36, [255, 255, 255], 'center', 1, 'bold');
     text(L.hint, VIEW_W / 2, VIEW_H / 2 + 12, 17, [210, 220, 230], 'center', 0.9);
-    if (S.levelIndex > 0) text(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
+    if (S.levelIndex > 0) text(tr(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, `Noise ≤ ${S.noisePar} · never get spotted`), VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
     const blink = 0.5 + 0.5 * Math.sin(S.time * 4);
-    text(S.isTouch ? '탭해서 시작' : 'Enter 또는 클릭으로 시작', VIEW_W / 2, VIEW_H / 2 + 80, 15, COLORS.player, 'center', 0.5 + blink * 0.5);
+    text(S.isTouch ? tr('탭해서 시작', 'Tap to start') : tr('Enter 또는 클릭으로 시작', 'Enter or click to start'), VIEW_W / 2, VIEW_H / 2 + 80, 15, COLORS.player, 'center', 0.5 + blink * 0.5);
   }
 
   function renderCaught() {
@@ -2138,13 +2159,13 @@
     const ci = S.caughtInfo || {};
     const cy = caughtPanelY();
     panel(S.isTouch ? 190 : 170, cy);
-    text('붙잡혔다!', VIEW_W / 2, cy - 52, 32, COLORS.guard, 'center', 1, 'bold');
+    text(tr('붙잡혔다!', 'Caught!'), VIEW_W / 2, cy - 52, 32, COLORS.guard, 'center', 1, 'bold');
     text(ci.reason || '', VIEW_W / 2, cy - 14, 17, [235, 235, 235]);
     text('💡 ' + (ci.tip || ''), VIEW_W / 2, cy + 16, 15, COLORS.treasure, 'center', 0.9);
     const ready = S.screenT >= 0.8;
-    const retryLabel = S.checkpoint ? 'Enter: 체크포인트에서 재시작' : 'Enter: 다시 시도';
-    text('점선: 마지막 6초 동안의 경비원(빨강)과 당신(청록) 동선', VIEW_W / 2, cy < VIEW_H / 2 ? cy + 100 : cy - 100, 12, [200, 200, 200], 'center', 0.6);
-    if (!S.isTouch) text(`${retryLabel}    R: 처음부터    Esc: 타이틀`, VIEW_W / 2, cy + 52, 14, [200, 200, 200], 'center', ready ? 0.8 : 0.3);
+    const retryLabel = S.checkpoint ? tr('Enter: 체크포인트에서 재시작', 'Enter: retry from checkpoint') : tr('Enter: 다시 시도', 'Enter: retry');
+    text(tr('점선: 마지막 6초 동안의 경비원(빨강)과 당신(청록) 동선', 'Dotted lines: the last 6 s of guard (red) and your (cyan) movement'), VIEW_W / 2, cy < VIEW_H / 2 ? cy + 100 : cy - 100, 12, [200, 200, 200], 'center', 0.6);
+    if (!S.isTouch) text(`${retryLabel}    ${tr('R: 처음부터    Esc: 타이틀', 'R: restart level    Esc: title')}`, VIEW_W / 2, cy + 52, 14, [200, 200, 200], 'center', ready ? 0.8 : 0.3);
   }
 
   function caughtPanelY() {
@@ -2157,8 +2178,8 @@
     if (!S.isTouch) return [];
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     const list = S.screen === 'win'
-      ? [['다시', () => startLevel(S.levelIndex, true)], ['결과 복사', copyResult], ['타이틀', () => setScreen('title')], [last ? '엔딩' : '다음 ▸', advanceScreen]]
-      : [['재시도', retry], ['처음부터', () => startLevel(S.levelIndex, true)], ['타이틀', () => setScreen('title')]];
+      ? [[tr('다시', 'Replay'), () => startLevel(S.levelIndex, true)], [tr('결과 복사', 'Copy'), copyResult], [tr('타이틀', 'Title'), () => setScreen('title')], [last ? tr('엔딩', 'Ending') : tr('다음 ▸', 'Next ▸'), advanceScreen]]
+      : [[tr('재시도', 'Retry'), retry], [tr('처음부터', 'Restart'), () => startLevel(S.levelIndex, true)], [tr('타이틀', 'Title'), () => setScreen('title')]];
     const w = 150, h = 46, gap = 14;
     const y = S.screen === 'win' ? VIEW_H / 2 + 104 : caughtPanelY() + 30;
     const x0 = VIEW_W / 2 - (list.length * w + (list.length - 1) * gap) / 2;
@@ -2179,38 +2200,39 @@
   function renderWin() {
     panel(S.isTouch ? 350 : 280);
     const st = S.stats;
-    text('탈출 성공!', VIEW_W / 2, VIEW_H / 2 - 95, 40, COLORS.exit, 'center', 1, 'bold');
-    if (S.challenge) text(`세 번의 박수 — 남은 박수 ${S.challenge.left} / ${TUNING.challengeClaps}`, VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
+    text(tr('탈출 성공!', 'Escaped!'), VIEW_W / 2, VIEW_H / 2 - 95, 40, COLORS.exit, 'center', 1, 'bold');
+    if (S.challenge) text(tr(`세 번의 박수 — 남은 박수 ${S.challenge.left} / ${TUNING.challengeClaps}`, `Three Claps — ${S.challenge.left} / ${TUNING.challengeClaps} claps left`), VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
     let stars = '';
     for (let i = 0; i < 3; i++) stars += i < st.stars ? '★' : '☆';
     text(stars, VIEW_W / 2, VIEW_H / 2 - 45, 36, COLORS.treasure);
     const rows = [
-      ['★ 탈출', true],
-      [`★ 발각 없음 (발각 ${st.spotted}회)`, st.spotted === 0],
-      [`★ 소음 ${Math.round(st.noise)} / 목표 ${S.noisePar}`, st.noise <= S.noisePar],
+      [tr('★ 탈출', '★ Escape'), true],
+      [tr(`★ 발각 없음 (발각 ${st.spotted}회)`, `★ Never spotted (spotted ${st.spotted}×)`), st.spotted === 0],
+      [tr(`★ 소음 ${Math.round(st.noise)} / 목표 ${S.noisePar}`, `★ Noise ${Math.round(st.noise)} / target ${S.noisePar}`), st.noise <= S.noisePar],
     ];
     rows.forEach(([s, ok], i) => text(s, VIEW_W / 2 - 110 + i * 0, VIEW_H / 2 + 2 + i * 24, 15, ok ? COLORS.exit : [150, 150, 150], 'left', ok ? 1 : 0.7));
-    if (st.masked) text(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
-    text(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
+    if (st.masked) text(tr(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, `Noise masked by the bell ${Math.round(st.masked)} (not counted)`), VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
+    text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}${st.newBest ? ' · quietest yet!' : ''}`), VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + (S.isTouch ? 164 : 142), 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
-    if (!S.isTouch) text(last ? 'Enter: 엔딩    R: 다시    C: 결과 복사' : 'Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
+    if (!S.isTouch) text(last ? tr('Enter: 엔딩    R: 다시    C: 결과 복사', 'Enter: ending    R: replay    C: copy result') : tr('Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', 'Enter: next level    R: replay    C: copy result    Esc: title'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
   }
 
   function menuItems() {
     const inGame = S.screen === 'paused';
     const items = [];
-    if (inGame) items.push({ label: '계속하기', act: () => setScreen('play') });
-    if (inGame) items.push({ label: '다시 시작', act: () => startLevel(S.levelIndex, true) });
-    items.push({ label: `볼륨  ${Math.round(SETTINGS.volume * 100)}%`, adj: (d) => { SETTINGS.volume = clamp(Math.round((SETTINGS.volume + d * 0.1) * 10) / 10, 0, 1); Sfx.setVolume(SETTINGS.volume); } });
-    items.push({ label: `배경음  ${Math.round(SETTINGS.amb * 100)}%`, adj: (d) => { SETTINGS.amb = clamp(Math.round((SETTINGS.amb + d * 0.1) * 10) / 10, 0, 1); Sfx.setAmbVolume(SETTINGS.amb); } });
-    items.push({ label: '소리 테스트 (왼쪽 → 오른쪽)', act: () => Sfx.stereoTest() });
-    items.push({ label: `소리 자막  ${SETTINGS.captions ? '켬' : '끔'}`, adj: () => { SETTINGS.captions = !SETTINGS.captions; } });
-    items.push({ label: `고대비  ${SETTINGS.contrast ? '켬' : '끔'}`, adj: () => { SETTINGS.contrast = !SETTINGS.contrast; } });
-    items.push({ label: `화면 흔들림  ${SETTINGS.shake ? '켬' : '끔'}`, adj: () => { SETTINGS.shake = !SETTINGS.shake; } });
-    items.push({ label: `게임 속도  ${SETTINGS.speed === 1 ? '보통' : '느리게 (0.75배)'}`, adj: () => { SETTINGS.speed = SETTINGS.speed === 1 ? 0.75 : 1; } });
-    if (allCleared() && !inGame) items.push({ label: `하드 모드  ${SETTINGS.hard ? '켬' : '끔'}`, adj: () => { SETTINGS.hard = !SETTINGS.hard; applyDifficulty(); } });
-    items.push({ label: inGame ? '타이틀로' : '돌아가기', act: () => setScreen('title') });
+    if (inGame) items.push({ label: tr('계속하기', 'Resume'), act: () => setScreen('play') });
+    if (inGame) items.push({ label: tr('다시 시작', 'Restart level'), act: () => startLevel(S.levelIndex, true) });
+    items.push({ label: `${tr('볼륨', 'Volume')}  ${Math.round(SETTINGS.volume * 100)}%`, adj: (d) => { SETTINGS.volume = clamp(Math.round((SETTINGS.volume + d * 0.1) * 10) / 10, 0, 1); Sfx.setVolume(SETTINGS.volume); } });
+    items.push({ label: `${tr('배경음', 'Ambience')}  ${Math.round(SETTINGS.amb * 100)}%`, adj: (d) => { SETTINGS.amb = clamp(Math.round((SETTINGS.amb + d * 0.1) * 10) / 10, 0, 1); Sfx.setAmbVolume(SETTINGS.amb); } });
+    items.push({ label: tr('소리 테스트 (왼쪽 → 오른쪽)', 'Sound test (left → right)'), act: () => Sfx.stereoTest() });
+    items.push({ label: `${tr('소리 자막', 'Sound captions')}  ${onOff(SETTINGS.captions)}`, adj: () => { SETTINGS.captions = !SETTINGS.captions; } });
+    items.push({ label: `${tr('고대비', 'High contrast')}  ${onOff(SETTINGS.contrast)}`, adj: () => { SETTINGS.contrast = !SETTINGS.contrast; } });
+    items.push({ label: `${tr('화면 흔들림', 'Screen shake')}  ${onOff(SETTINGS.shake)}`, adj: () => { SETTINGS.shake = !SETTINGS.shake; } });
+    items.push({ label: `${tr('게임 속도', 'Game speed')}  ${SETTINGS.speed === 1 ? tr('보통', 'Normal') : tr('느리게 (0.75배)', 'Slow (0.75×)')}`, adj: () => { SETTINGS.speed = SETTINGS.speed === 1 ? 0.75 : 1; } });
+    if (allCleared() && !inGame) items.push({ label: `${tr('하드 모드', 'Hard mode')}  ${onOff(SETTINGS.hard)}`, adj: () => { SETTINGS.hard = !SETTINGS.hard; applyDifficulty(); } });
+    items.push({ label: `언어 / Language  ${SETTINGS.lang === 'en' ? 'English' : '한국어'}`, adj: () => { SETTINGS.lang = SETTINGS.lang === 'en' ? 'ko' : 'en'; document.documentElement.lang = SETTINGS.lang; } });
+    items.push({ label: inGame ? tr('타이틀로', 'Quit to title') : tr('돌아가기', 'Back'), act: () => setScreen('title') });
     return items;
   }
 
@@ -2249,7 +2271,7 @@
   function renderPaused() {
     const items = menuItems();
     panel(Math.min(VIEW_H - HUD_H, items.length * 34 + 120));
-    text(S.screen === 'paused' ? '일시정지' : '설정', VIEW_W / 2, VIEW_H / 2 - (items.length * 34) / 2 - 30, 30, [255, 255, 255], 'center', 1, 'bold');
+    text(S.screen === 'paused' ? tr('일시정지', 'Paused') : tr('설정', 'Settings'), VIEW_W / 2, VIEW_H / 2 - (items.length * 34) / 2 - 30, 30, [255, 255, 255], 'center', 1, 'bold');
     items.forEach((it, i) => {
       const r = menuRect(i, items.length);
       const sel = i === S.menuIndex;
@@ -2259,9 +2281,17 @@
       }
       text((sel ? '▸ ' : '') + it.label + (it.adj && sel ? '   ◂ ▸' : ''), VIEW_W / 2, r.y + r.h / 2, 16, sel ? [255, 255, 255] : [180, 190, 200], 'center', 1, sel ? 'bold' : '');
     });
-    text(S.isTouch ? '항목을 탭 · 값은 왼쪽/오른쪽 절반을 탭해 변경' : '↑↓ 선택 · ←→ 변경 · Enter 확인 · Esc 닫기', VIEW_W / 2, VIEW_H / 2 + (items.length * 34) / 2 + 45, 13, [150, 160, 170], 'center', 0.7);
+    text(S.isTouch ? tr('항목을 탭 · 값은 왼쪽/오른쪽 절반을 탭해 변경', 'Tap an item · tap its left/right half to change values') : tr('↑↓ 선택 · ←→ 변경 · Enter 확인 · Esc 닫기', '↑↓ select · ←→ change · Enter confirm · Esc close'), VIEW_W / 2, VIEW_H / 2 + (items.length * 34) / 2 + 45, 13, [150, 160, 170], 'center', 0.7);
   }
 
+  const ENDING_EN = [
+    'The vault door closed, and the last echo faded at the end of the hall.',
+    'The guards never saw your face.',
+    'All they saw were a few cyan lines brushing across the walls.',
+    'How to know the way where there is no light — make a sound, and listen for what returns.',
+    'The dark was never your enemy. The dark was your map.',
+  ];
+  function onOff(v) { return v ? tr('켬', 'On') : tr('끔', 'Off'); }
   const ENDING = [
     '금고 문이 닫히고, 마지막 메아리가 복도 끝에서 사라졌다.',
     '경비원들은 끝내 당신의 얼굴을 보지 못했다.',
@@ -2299,7 +2329,7 @@
         g.fillStyle = rgba(COLORS.treasure, 0.9);
         g.fillRect(ox + x * sc, oy + y * sc, Math.max(2, sc), Math.max(2, sc));
       }
-      text(lv.name, ox + (W * sc) / 2, 90 + ch + 14, 11, [170, 180, 190], 'center', clamp(lt, 0, 0.8));
+      text(lvName(lv), ox + (W * sc) / 2, 90 + ch + 14, 11, [170, 180, 190], 'center', clamp(lt, 0, 0.8));
     });
   }
 
@@ -2314,16 +2344,16 @@
     }
     g.fillStyle = 'rgba(0,0,0,0.6)';
     g.fillRect(0, 0, VIEW_W, VIEW_H);
-    text('모든 금고를 털었다', VIEW_W / 2, 50, 36, COLORS.treasure, 'center', clamp(t / 1, 0, 1), 'bold');
+    text(tr('모든 금고를 털었다', 'Every vault, emptied'), VIEW_W / 2, 50, 36, COLORS.treasure, 'center', clamp(t / 1, 0, 1), 'bold');
     renderMapMontage(t);
     const t2 = t - 3;
-    ENDING.forEach((line, i) => text(line, VIEW_W / 2, 230 + i * 30, 16, [225, 230, 235], 'center', clamp((t2 - i * 1.2) / 1, 0, 1)));
+    (SETTINGS.lang === 'en' ? ENDING_EN : ENDING).forEach((line, i) => text(line, VIEW_W / 2, 230 + i * 30, 16, [225, 230, 235], 'center', clamp((t2 - i * 1.2) / 1, 0, 1)));
     const st = clamp((t2 - ENDING.length * 1.2) / 1, 0, 1);
-    if (S.lastChallenge != null) text(`도전 「세 번의 박수」 완주 — 박수 ${S.lastChallenge}회 · ${challengeTier(S.lastChallenge)}등급${S.lastChallenge > 9 ? ` (다음 등급: ${S.lastChallenge > 14 ? '14회 이하 은' : '9회 이하 금'})` : ' — 최고 등급!'}`, VIEW_W / 2, 458, 15, COLORS.treasure, 'center', st, 'bold');
-    text(`별 ${total} / ${n * 3}   ·   발각 없이 턴 금고 ${clean} / ${n}   ·   최단 기록 합계 ${time.toFixed(1)}초`, VIEW_W / 2, 400, 16, COLORS.treasure, 'center', st);
-    text(total >= n * 3 ? '완벽한 도둑. 하드 모드에 도전해 보세요 (설정).' : '하드 모드가 열렸습니다 (설정). 별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', VIEW_W / 2, 430, 14, [190, 200, 210], 'center', st);
-    text('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', VIEW_W / 2, 490, 12, [150, 160, 170], 'center', st * 0.8);
-    text(S.isTouch ? '탭: 타이틀로' : 'Enter: 타이틀로', VIEW_W / 2, 540, 15, COLORS.player, 'center', st * 0.9);
+    if (S.lastChallenge != null) text(tr(`도전 「세 번의 박수」 완주 — 박수 ${S.lastChallenge}회 · ${challengeTier(S.lastChallenge)}등급${S.lastChallenge > 9 ? ` (다음 등급: ${S.lastChallenge > 14 ? '14회 이하 은' : '9회 이하 금'})` : ' — 최고 등급!'}`, `Challenge "Three Claps" complete — ${S.lastChallenge} claps · ${challengeTier(S.lastChallenge)}${S.lastChallenge > 9 ? ` (next: ${S.lastChallenge > 14 ? 'Silver at ≤14' : 'Gold at ≤9'})` : ' — top tier!'}`), VIEW_W / 2, 458, 15, COLORS.treasure, 'center', st, 'bold');
+    text(tr(`별 ${total} / ${n * 3}   ·   발각 없이 턴 금고 ${clean} / ${n}   ·   최단 기록 합계 ${time.toFixed(1)}초`, `Stars ${total} / ${n * 3}   ·   unseen heists ${clean} / ${n}   ·   best times total ${time.toFixed(1)}s`), VIEW_W / 2, 400, 16, COLORS.treasure, 'center', st);
+    text(total >= n * 3 ? tr('완벽한 도둑. 하드 모드에 도전해 보세요 (설정).', 'A perfect thief. Try hard mode (settings).') : tr('하드 모드가 열렸습니다 (설정). 별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', 'Hard mode unlocked (settings). Replay levels more quietly for missing stars.'), VIEW_W / 2, 430, 14, [190, 200, 210], 'center', st);
+    text(tr('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', 'Echo Thief · design & code Claude · critique Claude critic agent · sound synthesized live with WebAudio'), VIEW_W / 2, 490, 12, [150, 160, 170], 'center', st * 0.8);
+    text(S.isTouch ? tr('탭: 타이틀로', 'Tap: title') : tr('Enter: 타이틀로', 'Enter: title'), VIEW_W / 2, 540, 15, COLORS.player, 'center', st * 0.9);
   }
 
   function levelButtonRect(i, n) {
@@ -2344,10 +2374,10 @@
 
   function renderTitle() {
     renderTitleRings();
-    text('메아리 도둑', VIEW_W / 2, 165, 72, [255, 255, 255], 'center', 1, 'bold');
-    text('E C H O   T H I E F', VIEW_W / 2, 225, 18, COLORS.player, 'center', 0.8);
-    text('보려면 소리를 내야 한다. 소리를 내면 들킨다.', VIEW_W / 2, 285, 18, [200, 210, 220], 'center', 0.85);
-    text(S.isTouch ? '왼쪽 드래그 이동(살짝=살금살금) · 박수 버튼 · 돌 버튼 후 탭 · 헤드폰 권장' : '이동 WASD · 살금살금 Shift · 박수 Space · 돌 던지기 클릭 · 헤드폰 권장', VIEW_W / 2, 325, 14, [170, 180, 190], 'center', 0.75);
+    text(tr('메아리 도둑', 'ECHO THIEF'), VIEW_W / 2, 165, 72, [255, 255, 255], 'center', 1, 'bold');
+    text(tr('E C H O   T H I E F', '메 아 리   도 둑'), VIEW_W / 2, 225, 18, COLORS.player, 'center', 0.8);
+    text(tr('보려면 소리를 내야 한다. 소리를 내면 들킨다.', 'To see, you must make a sound. Make a sound, and you will be heard.'), VIEW_W / 2, 285, 18, [200, 210, 220], 'center', 0.85);
+    text(S.isTouch ? tr('왼쪽 드래그 이동(살짝=살금살금) · 박수 버튼 · 돌 버튼 후 탭 · 헤드폰 권장', 'Drag left to move (gently = sneak) · clap button · stone button then tap · headphones recommended') : tr('이동 WASD · 살금살금 Shift · 박수 Space · 돌 던지기 클릭 · 헤드폰 권장', 'Move WASD · sneak Shift · clap Space · throw stone click · headphones recommended'), VIEW_W / 2, 325, 14, [170, 180, 190], 'center', 0.75);
     const n = window.LEVELS.length;
     for (let i = 0; i < n; i++) {
       const b = levelButtonRect(i, n);
@@ -2356,15 +2386,15 @@
       g.strokeStyle = open ? rgba(COLORS.player, hover ? 1 : 0.6) : 'rgba(120,120,120,0.35)';
       g.lineWidth = hover && open ? 2.5 : 1.5;
       g.strokeRect(b.x, b.y, b.w, b.h);
-      text(open ? `${i + 1}` : '잠김', b.x + b.w / 2, b.y + 18, open ? 18 : 13, open ? [255, 255, 255] : [120, 120, 120], 'center', 1, 'bold');
-      if (open) text(window.LEVELS[i].name, b.x + b.w / 2, b.y + 36, 11, [180, 190, 200], 'center', 0.8);
+      text(open ? `${i + 1}` : tr('잠김', 'Locked'), b.x + b.w / 2, b.y + 18, open ? 18 : 13, open ? [255, 255, 255] : [120, 120, 120], 'center', 1, 'bold');
+      if (open) text(lvName(window.LEVELS[i]), b.x + b.w / 2, b.y + 36, 11, [180, 190, 200], 'center', 0.8, '', b.w - 6);
       const st = S.progress.stars[lvKey(i)] || 0;
       if (open) text('★'.repeat(st) + '☆'.repeat(3 - st), b.x + b.w / 2, b.y + 50, 11, SETTINGS.hard ? COLORS.guard : COLORS.treasure, 'center', 0.85);
       const best = S.progress.best[lvKey(i)];
       if (open && best) text(`${(best.bestTime ?? best.time).toFixed(1)}s`, b.x + b.w / 2, b.y + b.h + 12, 10, [150, 160, 170], 'center', 0.7);
     }
     const blink = 0.5 + 0.5 * Math.sin(performance.now() / 300);
-    text(S.isTouch ? '탭으로 레벨 선택 · 가로 화면 권장' : 'Enter로 시작 · 숫자키/클릭으로 레벨 선택 · O 설정', VIEW_W / 2, 500, 15, COLORS.player, 'center', 0.4 + blink * 0.5);
+    text(S.isTouch ? tr('탭으로 레벨 선택 · 가로 화면 권장', 'Tap a level · landscape recommended') : tr('Enter로 시작 · 숫자키/클릭으로 레벨 선택 · O 설정', 'Enter to start · number keys/click to pick a level · O settings'), VIEW_W / 2, 500, 15, COLORS.player, 'center', 0.4 + blink * 0.5);
     {
       const cb = challengeButtonRect();
       const ok = allCleared();
@@ -2372,15 +2402,15 @@
       g.lineWidth = 1.5;
       g.strokeRect(cb.x, cb.y, cb.w, cb.h);
       const best = S.progress.challengeBest;
-      text(ok ? `도전: 세 번의 박수${best != null ? ` · ${challengeTier(best)} (${best}회)` : ' · 동21 은14 금9'}${S.isTouch ? '' : ' (C)'}` : '도전: 세 번의 박수 · 엔딩 후 열림', cb.x + cb.w / 2, cb.y + cb.h / 2, 13, ok ? COLORS.treasure : [130, 130, 130], 'center', 0.9);
+      text(ok ? `${tr('도전: 세 번의 박수', 'Challenge: Three Claps')}${best != null ? ` · ${challengeTier(best)} (${best}${tr('회', '')})` : tr(' · 동21 은14 금9', ' · B21 S14 G9')}${S.isTouch ? '' : ' (C)'}` : tr('도전: 세 번의 박수 · 엔딩 후 열림', 'Challenge: Three Claps · unlocks after ending'), cb.x + cb.w / 2, cb.y + cb.h / 2, 13, ok ? COLORS.treasure : [130, 130, 130], 'center', 0.9, '', cb.w - 12);
     }
-    if (SETTINGS.hard) text('하드 모드', VIEW_W / 2, 580, 13, COLORS.guard, 'center', 0.8, 'bold');
+    if (SETTINGS.hard) text(tr('하드 모드', 'HARD MODE'), VIEW_W / 2, 580, 13, COLORS.guard, 'center', 0.8, 'bold');
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, 470, 14, [255, 255, 255], 'center', Math.min(1, S.msgT));
     if (!S.isTouch) {
       const b = settingsButtonRect();
       g.strokeStyle = 'rgba(180,190,200,0.4)';
       g.strokeRect(b.x, b.y, b.w, b.h);
-      text('설정', b.x + b.w / 2, b.y + b.h / 2, 13, [190, 200, 210], 'center', 0.8);
+      text(tr('설정', 'Settings'), b.x + b.w / 2, b.y + b.h / 2, 13, [190, 200, 210], 'center', 0.8);
     }
   }
 
