@@ -237,6 +237,38 @@
   function loadGhosts() { try { return JSON.parse(localStorage.getItem('echoThief.ghosts') || '{}'); } catch (e) { return {}; } }
   function encodePath(pts) { const out = []; let px = 0, py = 0; for (const [x, y] of pts) { out.push(x - px, y - py); px = x; py = y; } return out.join(','); }
   function decodePath(str) { const a = str.split(',').map(Number), pts = []; let x = 0, y = 0; for (let i = 0; i + 1 < a.length; i += 2) { x += a[i]; y += a[i + 1]; pts.push([x, y]); } return pts; }
+  // URL용 경로 압축: 첫 점(uint16×2) 뒤로 0.1초마다 int8 델타 쌍. 큰 점프는 -128 뒤에 절대 좌표.
+  function packPath(pts) {
+    const b = [];
+    const u16 = (v) => { v = clamp(Math.round(v), 0, 65535); b.push(v >> 8, v & 255); };
+    let px = 0, py = 0;
+    pts.forEach(([x, y], i) => {
+      const dx = x - px, dy = y - py;
+      if (i === 0 || Math.abs(dx) > 127 || Math.abs(dy) > 127) { if (i) b.push(128); u16(x); u16(y); }
+      else b.push(dx & 255, dy & 255);
+      px = x; py = y;
+    });
+    let s2 = '';
+    for (const c of b) s2 += String.fromCharCode(c);
+    return btoa(s2).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function unpackPath(str) {
+    try {
+      const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
+      const b = Array.from(bin, (c) => c.charCodeAt(0));
+      const pts = [];
+      let i = 0, x = 0, y = 0;
+      const u16 = () => { const v = (b[i] << 8) | b[i + 1]; i += 2; return v; };
+      const s8 = (v) => (v > 127 ? v - 256 : v);
+      x = u16(); y = u16(); pts.push([x, y]);
+      while (i < b.length && pts.length < 6000) {
+        if (b[i] === 128) { i++; x = u16(); y = u16(); }
+        else { x += s8(b[i]); y += s8(b[i + 1]); i += 2; }
+        pts.push([x, y]);
+      }
+      return pts;
+    } catch (e) { return null; }
+  }
   function mapHash(L) { let h = 0; for (const c of L.map.join('') + JSON.stringify(L.guards)) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0; return h; }
   function saveGhost(key, time, pts) {
     const all = loadGhosts();
@@ -841,6 +873,7 @@
     S.challenge = null;
     S.daily = dailyFor(key);
     S.daily.live = key === today; // 오늘 의뢰만 기록·연속 기록에 남는다 (지난 날짜는 연습)
+    S.daily.friend = S.friendGhost && S.friendGhost.key === key ? S.friendGhost : null;
     startLevel(S.daily.level);
   }
   // 레벨을 불러올 때마다 변형 규칙을 적용한다
@@ -890,6 +923,8 @@
     // 하드 모드는 '흐려지는 기억'이 핵심이라 길잡이가 되는 유령을 띄우지 않는다
     const gh = !S.daily && !S.challenge && !hardNow() ? loadGhosts()[lvKey(i)] : null;
     S.bestGhost = gh && gh.m === mapHash(S.level) ? { t: gh.t, pts: decodePath(gh.p) } : null;
+    // 오늘의 의뢰에서는 내 유령 대신, 공유 링크로 받은 친구의 유령만 달린다
+    if (S.daily && S.daily.friend) S.bestGhost = { ...S.daily.friend, friend: true };
     Sfx.ambience(window.LEVELS[i].ambience || 'hall');
     S.checkpoint = null;
     setScreen(skipIntro ? 'play' : 'intro');
@@ -1545,7 +1580,8 @@
       const stars = '★'.repeat(st.stars) + '☆'.repeat(3 - st.stars);
       const streak = d.live ? dailyStreak() : 0;
       const cl = S.dailyClaps ? ` · ${tr('박수', 'claps')} ${S.dailyClaps.used}/${S.dailyClaps.max}` : '';
-      const url = /^https?:/.test(location.protocol) ? `\n${location.origin}${location.pathname}?daily=${d.key}` : '';
+      // 링크에 내 경로를 담아, 받은 사람이 같은 의뢰에서 내 유령과 함께 달리게 한다
+      const url = /^https?:/.test(location.protocol) ? `\n${location.origin}${location.pathname}?daily=${d.key}&g=${packPath(S.runPath)}` : '';
       const m = SETTINGS.lang === 'en'
         ? `Echo Thief · Daily Heist #${no} (${md})${d.live ? '' : ' practice'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${lvName(S.level)} [${dailyLabel(d)}]\nnoise ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}s · spotted ${st.spotted}${cl}${url}`
         : `메아리 도둑 · 오늘의 의뢰 #${no} (${md})${d.live ? '' : ' 연습'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${S.level.name} [${dailyLabel(d)}]\n소음 ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}초 · 발각 ${st.spotted}${cl}${url}`;
@@ -1576,6 +1612,7 @@
     if (st.noise <= S.noisePar) stars++;
     st.stars = stars;
     st.time = S.levelTime;
+    st.ghostDiff = S.daily && S.daily.friend ? st.time - S.daily.friend.t : null;
     if (S.daily && !S.daily.live) { st.newBest = false; return; }
     if (S.daily) {
       const rec = (S.progress.daily = S.progress.daily || {});
@@ -2021,7 +2058,7 @@
       g.fill();
     }
     // 최고 기록 유령: 지난번 가장 조용했던 나 (벽은 밝히지 않는다)
-    if (S.bestGhost && SETTINGS.bestGhost && (S.screen === 'play' || S.screen === 'paused')) {
+    if (S.bestGhost && (SETTINGS.bestGhost || S.bestGhost.friend) && (S.screen === 'play' || S.screen === 'paused')) {
       const pts = S.bestGhost.pts, f = S.levelTime * 10, i = Math.floor(f);
       const over = i - (pts.length - 1); // 경로가 끝난 뒤 0.6초 동안 출구에서 사라진다
       if (pts.length && over < 6) {
@@ -2031,7 +2068,8 @@
         const k = over > 0 || jump ? 0 : f - i;
         const gx = a[0] + (b[0] - a[0]) * k, gy = a[1] + (b[1] - a[1]) * k;
         const alpha = over > 0 ? 1 - over / 6 : 1;
-        g.strokeStyle = `rgba(200,240,255,${0.18 * alpha})`;
+        const gc = S.bestGhost.friend ? '255,170,90' : '200,240,255';
+        g.strokeStyle = `rgba(${gc},${0.18 * alpha})`;
         g.lineWidth = 2;
         g.beginPath();
         for (let j = Math.max(1, ii - 7); j <= ii; j++) {
@@ -2040,7 +2078,7 @@
           g.moveTo(q[0], q[1]); g.lineTo(r[0], r[1]);
         }
         g.stroke();
-        g.fillStyle = `rgba(200,240,255,${0.35 * alpha})`;
+        g.fillStyle = `rgba(${gc},${(S.bestGhost.friend ? 0.5 : 0.35) * alpha})`;
         g.beginPath();
         g.arc(gx, gy, (PLAYER_R - 2) * (over > 0 ? 1 + over / 3 : 1), 0, Math.PI * 2);
         g.fill();
@@ -2321,7 +2359,7 @@
   function renderIntro() {
     panel(230);
     const L = S.level;
-    text(S.daily ? `${tr('오늘의 의뢰', 'DAILY HEIST')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' · 연습', ' · PRACTICE')} · ${dailyLabel(S.daily)}` : `LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, S.daily ? COLORS.treasure : COLORS.player, 'center', 0.9);
+    text(S.daily ? `${tr('오늘의 의뢰', 'DAILY HEIST')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' · 연습', ' · PRACTICE')} · ${dailyLabel(S.daily)}${S.daily.friend ? tr(' · 친구의 유령(주황)과 함께', ' · with a friend\'s ghost (orange)') : ''}` : `LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, S.daily ? COLORS.treasure : COLORS.player, 'center', 0.9);
     text(lvName(L), VIEW_W / 2, VIEW_H / 2 - 35, 36, [255, 255, 255], 'center', 1, 'bold');
     text(hintFor(L), VIEW_W / 2, VIEW_H / 2 + 12, 17, [210, 220, 230], 'center', 0.9);
     if (S.levelIndex > 0) text(tr(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, `Noise ≤ ${S.noisePar} · never get spotted`), VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
@@ -2484,8 +2522,10 @@
     'The dark was never your enemy. The dark was your map.',
   ];
   function ghostNote(st) {
-    if (st.ghostDiff == null || !SETTINGS.bestGhost) return '';
+    if (st.ghostDiff == null) return '';
     const d = Math.abs(st.ghostDiff).toFixed(1);
+    if (S.daily) return st.ghostDiff < 0 ? tr(` · 친구보다 ${d}초 빠름`, ` · ${d}s faster than your friend`) : tr(` · 친구보다 ${d}초 느림`, ` · ${d}s slower than your friend`);
+    if (!SETTINGS.bestGhost) return '';
     return st.ghostDiff < 0 ? tr(` · 가장 조용했던 판보다 ${d}초 빠름`, ` · ${d}s faster than your quietest run`) : tr(` · 가장 조용했던 판보다 ${d}초 느림`, ` · ${d}s slower than your quietest run`);
   }
   function onOff(v) { return v ? tr('켬', 'On') : tr('끔', 'Off'); }
@@ -2642,13 +2682,17 @@
   }
 
   const qs = new URLSearchParams(location.search);
+  if (qs.has('daily') && qs.has('g')) {
+    const pts = unpackPath(qs.get('g'));
+    if (pts && pts.length > 1) S.friendGhost = { key: qs.get('daily'), pts, t: (pts.length - 1) / 10 };
+  }
   if (qs.has('daily') && allCleared()) startDaily(/^\d{8}$/.test(qs.get('daily')) ? qs.get('daily') : localDateKey());
   else if (qs.has('level')) {
     const n = clamp(parseInt(qs.get('level'), 10) - 1 || 0, 0, window.LEVELS.length - 1);
     startLevel(n, qs.has('play'));
   }
 
-  window.GAME = { S, TUNING, startDaily, dailyFor, dailyNumber, startLevel, retry, clap, throwStone, keys, update, render, findPath, castRay, setScreen };
+  window.GAME = { S, TUNING, packPath, unpackPath, startDaily, dailyFor, dailyNumber, startLevel, retry, clap, throwStone, keys, update, render, findPath, castRay, setScreen };
 
   requestAnimationFrame(frame);
 })();
