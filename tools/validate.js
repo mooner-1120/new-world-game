@@ -17,7 +17,7 @@ ctx.window.LEVELS.forEach((L, li) => {
   const seen = new Set([start.join()]); const q = [start];
   while (q.length) { const [x, y] = q.shift(); for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) { const k = [x+dx, y+dy]; if (at(...k) !== '#' && !seen.has(k.join())) { seen.add(k.join()); q.push(k); } } }
   const bad = targets.filter(([x, y]) => !seen.has([x, y].join()));
-  const letters = new Set(L.guards.join(''));
+  const letters = new Set(L.guards.map((g) => (typeof g === 'string' ? g : g.path)).join(''));
   const missing = [...letters].filter((c) => !targets.some((t) => t[2] === c));
   const widths = new Set(L.map.map((r) => r.length));
   const msg = [];
