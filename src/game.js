@@ -47,9 +47,11 @@
     guardShoutR: 380,
     visionRange: 140,
     visionHalfAngle: 0.78,
-    nearSense: 30,
+    nearSense: 36,
     catchDist: 14,
     loseSight: 1.8,
+    chaseBurst: 1.2, // 발견 직후 이 시간 동안 경비원이 플레이어보다 빠르다
+    chaseBurstMul: 1.3,
     occludedHearing: 0.5,
     humEvery: 2.4,
     humR: 60,
@@ -321,6 +323,7 @@
     S.cues = [];
     S.maskT = 0;
     S.alarm = false;
+    S.alarmSeen = null;
     S.alarmT = 0;
     S.graceT = 0;
     S.trail = [];
@@ -423,7 +426,7 @@
     if (S.exit) count(findPath(cur.x, cur.y, S.exit.x, S.exit.y));
     const walkNoisePerTile = (TILE / TUNING.walkSpeed) / TUNING.walkStepEvery * TUNING.walkStepR;
     const gravelNoisePerTile = (TILE / TUNING.sneakSpeed) / TUNING.sneakStepEvery * TUNING.gravelSneakR;
-    const base = (len - gravel) * walkNoisePerTile * 0.7 + gravel * gravelNoisePerTile + TUNING.clapR * (3 + S.treasures.length) + (S.level.parBonus || 0);
+    const base = (len - gravel) * walkNoisePerTile * 0.7 + gravel * gravelNoisePerTile + TUNING.clapR * (2 + S.treasures.length) + (S.level.parBonus || 0);
     return Math.round(base / 50) * 50;
   }
 
@@ -1036,7 +1039,7 @@
       }
       updateCamera(true);
       flash(tr('체크포인트에서 다시 시작', 'Restarting from checkpoint'));
-      if (cp.alarm) { startAlarm(true); S.alarmT = 2.5; }
+      if (cp.alarm) { startAlarm(true); S.alarmT = TUNING.alarmEvery; }
     }
     // 발각·소음 기록은 재시작해도 유지된다 (별 평가 공정성)
     S.stats = { ...prevStats, retries: (prevStats.retries || 0) + 1 };
@@ -1350,7 +1353,7 @@
 
       let speed = TUNING.guardSpeed;
       if (gd.state === 'chase') {
-        speed = TUNING.guardChaseSpeed;
+        speed = TUNING.guardChaseSpeed * (S.time - gd.seenT < TUNING.chaseBurst ? TUNING.chaseBurstMul : 1);
         if (sees) gd.route = [{ x: p.x, y: p.y }];
         else {
           gd.lostT += dt;
@@ -1512,18 +1515,26 @@
 
   function updateAlarm(dt) {
     if (!S.alarm) return;
+    if (!S.player.hidden) S.alarmSeen = { x: S.player.x, y: S.player.y };
     S.alarmT -= dt;
     if (S.alarmT <= 0) {
       S.alarmT = TUNING.alarmEvery;
       Sfx.siren();
       caption('alarm', tr('경보 사이렌 — 경비원들이 모여든다', 'Alarm siren — guards converging'), S.player.x, S.player.y);
-      const p = S.player;
+      // 경보는 대략의 위치만 알려 준다. 커튼 뒤에 숨었다면 숨기 직전의 자리로
+      const base = S.player.hidden && S.alarmSeen ? S.alarmSeen : S.player;
       for (const gd of S.guards) {
         if (gd.state === 'chase') continue;
         gd.state = 'investigate';
         gd.heardKind = 'alarm';
         gd.heardT = S.time;
-        gd.route = findPath(gd.x, gd.y, p.x, p.y);
+        let tx = base.x, ty = base.y;
+        for (let k = 0; k < 8; k++) {
+          const a = Math.random() * Math.PI * 2, r = 48 + Math.random() * 40;
+          const x = base.x + Math.cos(a) * r, y = base.y + Math.sin(a) * r;
+          if (!isWall(Math.floor(x / TILE), Math.floor(y / TILE)) && lineOfSight(base.x, base.y, x, y)) { tx = x; ty = y; break; }
+        }
+        gd.route = findPath(gd.x, gd.y, tx, ty);
         gd.icon = '?';
         gd.iconT = S.time;
       }
@@ -1581,7 +1592,7 @@
     S.shake = 8;
     let reason, tip;
     const k = S.time - gd.heardT < 10 ? gd.heardKind : null;
-    if (S.time - gd.suspStart < 1.0) {
+    if (S.time - gd.suspStart < 1.0 && (!k || k === 'sight')) {
       reason = tr('모퉁이에서 경비원과 정면으로 마주쳤습니다.', 'You ran into a guard face to face at a corner.');
       tip = tr('모퉁이를 돌기 전에 붉은 발소리가 가까운지 확인하세요. 멈춰서 Shift를 누르면 숨소리로 주변을 느낄 수 있습니다.', 'Before turning a corner, check for close red footsteps. Stop and hold Shift to sense your surroundings by breath.');
     } else if (k === 'echo') {
@@ -2291,7 +2302,7 @@
     }
     if (S.isTouch && S.screen === 'play') renderTouchControls();
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, HUD_H + 34, 19, [255, 255, 255], 'center', Math.min(1, S.msgT));
-    if (S.screen === 'play' && S.levelTime < 9 && L.hint && !(S.levelIndex === 0 && S.tip && S.time - S.tip.t < 6)) {
+    if (S.screen === 'play' && S.levelTime < 9 && L.hint && !(S.tip && S.time - S.tip.t < 6)) {
       text(hintFor(L), VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85, '', S.isTouch ? VIEW_W - 320 : VIEW_W - 30);
     }
     if (S.daily && (S.screen === 'play' || S.screen === 'paused')) text(`${tr('오늘의 의뢰', 'Daily')} #${dailyNumber(S.daily.key)}${S.daily.trial ? tr(' (체험)', ' (trial)') : S.daily.live ? '' : tr(' (연습)', ' (practice)')} · ${dailyLabel(S.daily)}`, 14, VIEW_H - 14, 12, COLORS.treasure, 'left', 0.6, '', S.isTouch ? 420 : 520);
