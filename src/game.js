@@ -1068,7 +1068,7 @@
     Sfx.alert(panFor(gd.x));
     // 동료를 부르는 외침
     emitPulse(gd.x, gd.y, TUNING.guardShoutR, 'guard', { sound: 'shout', source: gd, fade: 1.0, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.35, cue: 900 });
-    flash(gd.blind ? '파수꾼이 움직임을 느꼈다! 멀어진 뒤 멈춰라!' : '발각됐다! 시야를 끊고 도망쳐!');
+    flash(gd.blind ? (gd.heardKind === 'touch' ? '파수꾼과 몸이 부딪혔다!' : '파수꾼이 움직임을 느꼈다! 멀어진 뒤 멈춰라!') : '발각됐다! 시야를 끊고 도망쳐!');
     caption('shout', '경비원의 외침!', gd.x, gd.y);
   }
 
@@ -1117,7 +1117,8 @@
       if (gd.blind) {
         updateBlindEcho(gd, d);
         // 몸이 닿으면 멈춰 있어도 안다
-        if (gd.state !== 'chase' && d < TUNING.catchDist + PLAYER_R + 8) {
+        const sameTile = Math.floor(gd.x / TILE) === Math.floor(p.x / TILE) && Math.floor(gd.y / TILE) === Math.floor(p.y / TILE);
+        if (gd.state !== 'chase' && (sameTile || d < 18)) {
           gd.lastKnown = { x: p.x, y: p.y };
           gd.lastVel = { x: p.vx, y: p.vy };
           gd.heardKind = 'touch';
@@ -1388,10 +1389,10 @@
       tip = '모퉁이를 돌기 전에 붉은 발소리가 가까운지 확인하세요. 멈춰서 Shift를 누르면 숨소리로 주변을 느낄 수 있습니다.';
     } else if (k === 'echo') {
       reason = '파수꾼의 박수 파동이 움직이는 당신을 비췄습니다.';
-      tip = '파수꾼이 박수를 치면(크고 붉은 파동) 그 자리에서 멈추세요. 멈춘 것은 보이지 않습니다.';
+      tip = '파수꾼이 박수를 치면(크고 붉은 파동) 멈추세요. 멈춘 것은 보이지 않습니다 — 단, 그의 길목만은 비켜서서.';
     } else if (k === 'touch') {
       reason = '파수꾼의 순찰로 위에 서 있다가 몸이 부딪혔습니다.';
-      tip = '파수꾼은 멈춘 것은 못 보지만 부딪힌 것은 느낍니다. 멈출 때는 회랑 가장자리나 벽 틈으로 비켜서세요.';
+      tip = '파수꾼은 멈춘 것은 못 보지만 부딪힌 것은 느낍니다. 그는 바깥 벽을 따라 돕니다 — 멈출 때는 회랑 안쪽 줄로 비켜서세요.';
     } else if (k === 'alarm') {
       reason = '경보를 듣고 몰려온 경비원에게 발견됐습니다.';
       tip = '경보 중에는 경비원이 5초마다 당신 위치로 모입니다. 멈추지 말고 출구로, 막히면 커튼 뒤로.';
@@ -2136,7 +2137,7 @@
     }
     const ci = S.caughtInfo || {};
     const cy = caughtPanelY();
-    panel(170, cy);
+    panel(S.isTouch ? 190 : 170, cy);
     text('붙잡혔다!', VIEW_W / 2, cy - 52, 32, COLORS.guard, 'center', 1, 'bold');
     text(ci.reason || '', VIEW_W / 2, cy - 14, 17, [235, 235, 235]);
     text('💡 ' + (ci.tip || ''), VIEW_W / 2, cy + 16, 15, COLORS.treasure, 'center', 0.9);
@@ -2159,7 +2160,7 @@
       ? [['다시', () => startLevel(S.levelIndex, true)], ['결과 복사', copyResult], ['타이틀', () => setScreen('title')], [last ? '엔딩' : '다음 ▸', advanceScreen]]
       : [['재시도', retry], ['처음부터', () => startLevel(S.levelIndex, true)], ['타이틀', () => setScreen('title')]];
     const w = 150, h = 46, gap = 14;
-    const y = S.screen === 'win' ? VIEW_H / 2 + 104 : caughtPanelY() + 32;
+    const y = S.screen === 'win' ? VIEW_H / 2 + 104 : caughtPanelY() + 30;
     const x0 = VIEW_W / 2 - (list.length * w + (list.length - 1) * gap) / 2;
     return list.map(([label, act], i) => ({ label, act, x: x0 + i * (w + gap), y, w, h }));
   }
@@ -2208,7 +2209,7 @@
     items.push({ label: `고대비  ${SETTINGS.contrast ? '켬' : '끔'}`, adj: () => { SETTINGS.contrast = !SETTINGS.contrast; } });
     items.push({ label: `화면 흔들림  ${SETTINGS.shake ? '켬' : '끔'}`, adj: () => { SETTINGS.shake = !SETTINGS.shake; } });
     items.push({ label: `게임 속도  ${SETTINGS.speed === 1 ? '보통' : '느리게 (0.75배)'}`, adj: () => { SETTINGS.speed = SETTINGS.speed === 1 ? 0.75 : 1; } });
-    if (allCleared()) items.push({ label: `하드 모드  ${SETTINGS.hard ? '켬' : '끔'}`, adj: () => { SETTINGS.hard = !SETTINGS.hard; applyDifficulty(); } });
+    if (allCleared() && !inGame) items.push({ label: `하드 모드  ${SETTINGS.hard ? '켬' : '끔'}`, adj: () => { SETTINGS.hard = !SETTINGS.hard; applyDifficulty(); } });
     items.push({ label: inGame ? '타이틀로' : '돌아가기', act: () => setScreen('title') });
     return items;
   }

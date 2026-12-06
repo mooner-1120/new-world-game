@@ -1,5 +1,5 @@
 // 오프라인 실행용 서비스 워커: 게임 파일을 캐시해 두고, 네트워크가 되면 새 버전으로 갱신한다
-const CACHE = 'echo-thief-v0.8';
+const CACHE = 'echo-thief-v0.9';
 const FILES = ['./', 'index.html', 'src/levels.js', 'src/audio.js', 'src/game.js', 'icon.svg', 'icon-180.png', 'manifest.json'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
@@ -8,8 +8,12 @@ self.addEventListener('activate', (e) => {
 // 네트워크 우선, 실패하면 캐시
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).then((r) => {
+  // 네트워크가 3초 안에 답하지 않으면 캐시로 (캐시도 없으면 계속 네트워크를 기다린다)
+  const net = fetch(e.request).then((r) => {
     if (r.ok && new URL(e.request.url).origin === location.origin) { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); }
     return r;
-  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+  });
+  const cached = () => caches.match(e.request, { ignoreSearch: true });
+  const timeout = new Promise((res) => setTimeout(res, 3000)).then(cached).then((c) => c || net);
+  e.respondWith(Promise.race([net.catch(() => cached()), timeout]));
 });
