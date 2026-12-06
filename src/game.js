@@ -1508,8 +1508,8 @@
       for (const gd of S.guards) if (gd.path.length === 1) gd.seenT = S.time;
     }
     if (S.level.chaseTip && S.levelTime > 1.2) showTip('chaseTip', tr('보랏빛 물결은 커튼입니다. 추격당하면 모퉁이를 돌아 커튼 속으로 숨으세요.', 'Purple ripples are curtains. When chased, round a corner and hide inside one.'));
-    if (S.guards.some((gd) => S.time - gd.seenT < 0.1)) showTip('cone', tr('붉은 부채꼴은 경비원의 시야입니다. 등 뒤는 안전하고, 가까우면 발소리를 듣습니다.', "The red cone is a guard's sight. Behind him is safe, but up close he hears footsteps."));
     if (S.guards.some((gd) => gd.blind) && S.levelTime > 1) showTip('blindIntro', tr('붉고 큰 파동이 오면 멈추세요. 파수꾼은 움직이는 것만 봅니다. 그의 박수는 당신의 등불이기도 합니다.', 'When a big red wave comes, freeze. The Sentinel only sees what moves. His claps light your way too.'));
+    if (S.guards.some((gd) => S.time - gd.seenT < 0.1)) showTip('cone', tr('붉은 부채꼴은 경비원의 시야입니다. 등 뒤는 안전하고, 가까우면 발소리를 듣습니다.', "The red cone is a guard's sight. Behind him is safe, but up close he hears footsteps."));
     if (tile === 2) showTip('gravel', tr('자갈: 살금살금 걸어도 시끄럽습니다.', 'Gravel: loud even when sneaking.'));
     if (tile === 3) showTip('curtain', tr('커튼 속: 경비원이 같은 칸에 들어오지 않는 한 보이지 않습니다.', 'Inside a curtain: invisible unless a guard steps into your tile.'));
     if (tile === 4) showTip('marble', tr((S.isTouch ? '화면을 탭해 벽을 겨누고' : '마우스로 벽을 겨누고') + ' 박수 — 소리가 그 벽에서 난 것처럼 들립니다. 원 안의 경비원만 속습니다.', (S.isTouch ? 'Tap to aim at a wall' : 'Aim at a wall with the mouse') + ' and clap — it sounds as if it came from that wall. Only guards inside the circle are fooled.'));
