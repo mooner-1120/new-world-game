@@ -23,5 +23,5 @@ To see, you must make a sound. Make a sound, and you will be heard.
 - Run: open `index.html` in a browser (no build step). Over https it also works offline.
 - Controls: move WASD/arrows · sneak Shift · clap Space · throw stone click · restart R · menu Esc · mute M
 - Touch: drag on the left to move (gently = sneak), clap/stone buttons on the right. Landscape only.
-- 8 levels, a "Three Claps" challenge (Bronze ≤21 / Silver ≤14 / Gold ≤9 claps) and hard mode after the ending.
+- 8 levels, a daily heist (one level + two twists, same for everyone each day, D), a "Three Claps" challenge (Bronze ≤21 / Silver ≤14 / Gold ≤9 claps) and hard mode after the ending.
 - The UI follows your browser language; switch it in Settings → "언어 / Language".
