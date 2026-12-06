@@ -3,6 +3,9 @@ window.Sfx = (() => {
   let ctx = null;
   let master = null;
   let muted = false;
+  let volume = 0.6;
+  let amb = null; // 현재 배경 앰비언스 노드들
+  let alarmNodes = null;
 
   function ensure() {
     if (!ctx) {
@@ -10,7 +13,7 @@ window.Sfx = (() => {
       if (!AC) return null;
       ctx = new AC();
       master = ctx.createGain();
-      master.gain.value = 0.6;
+      master.gain.value = muted ? 0 : volume;
       master.connect(ctx.destination);
     }
     if (ctx.state === 'suspended') ctx.resume();
@@ -75,8 +78,83 @@ window.Sfx = (() => {
 
   return {
     unlock: ensure,
-    toggleMute() { muted = !muted; return muted; },
+    toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : volume; return muted; },
+    setVolume(v) { volume = v; if (master && !muted) master.gain.value = v; },
+    // 레벨 배경음: 공간의 성격을 소리로 (hall | wind | cathedral | vault)
+    ambience(type) {
+      if (!ensure()) return;
+      this.stopAmbience();
+      const t = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer(4);
+      src.loop = true;
+      const f = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      const P = {
+        hall: ['lowpass', 260, 0.7, 0.05],
+        wind: ['bandpass', 650, 0.6, 0.07],
+        cathedral: ['bandpass', 420, 1.5, 0.05],
+        vault: ['lowpass', 180, 0.7, 0.06],
+      }[type] || ['lowpass', 260, 0.7, 0.05];
+      f.type = P[0]; f.frequency.value = P[1]; f.Q.value = P[2];
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(P[3], t + 1.5);
+      src.connect(f); f.connect(g); g.connect(master);
+      src.start(t);
+      const nodes = [src];
+      // 바람과 대성당은 천천히 숨 쉬듯 출렁인다
+      if (type === 'wind' || type === 'cathedral') {
+        const lfo = ctx.createOscillator();
+        const lg = ctx.createGain();
+        lfo.frequency.value = type === 'wind' ? 0.13 : 0.07;
+        lg.gain.value = P[3] * 0.6;
+        lfo.connect(lg); lg.connect(g.gain);
+        lfo.start(t);
+        nodes.push(lfo);
+      }
+      // 금고는 낮은 환풍기 웅웅거림
+      if (type === 'vault' || type === 'cathedral') {
+        const o = ctx.createOscillator();
+        const og = ctx.createGain();
+        o.frequency.value = type === 'vault' ? 55 : 82;
+        og.gain.value = type === 'vault' ? 0.03 : 0.015;
+        o.connect(og); og.connect(master);
+        o.start(t);
+        nodes.push(o);
+      }
+      amb = nodes;
+    },
+    stopAmbience() {
+      if (amb) { amb.forEach((n) => { try { n.stop(); } catch (e) { /* 이미 멈춤 */ } }); amb = null; }
+      this.alarmLoop(false);
+    },
+    // 경보 중 깔리는 맥동하는 저음
+    alarmLoop(on) {
+      if (!on) {
+        if (alarmNodes) { alarmNodes.forEach((n) => { try { n.stop(); } catch (e) { /* 무시 */ } }); alarmNodes = null; }
+        return;
+      }
+      if (alarmNodes || !ensure()) return;
+      const t = ctx.currentTime;
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 73;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 400;
+      const g = ctx.createGain();
+      g.gain.value = 0.0;
+      const lfo = ctx.createOscillator();
+      lfo.type = 'square';
+      lfo.frequency.value = 2.2;
+      const lg = ctx.createGain();
+      lg.gain.value = 0.035;
+      lfo.connect(lg); lg.connect(g.gain);
+      o.connect(f); f.connect(g); g.connect(master);
+      o.start(t); lfo.start(t);
+      alarmNodes = [o, lfo];
+    },
     get muted() { return muted; },
+    get volume() { return volume; },
     clap() { noise(0.18, 1800, 0.8, 0.9); noise(0.35, 900, 2, 0.25); },
     step(soft) { noise(soft ? 0.05 : 0.08, soft ? 300 : 220, 1.2, soft ? 0.12 : 0.3); },
     guardStep(vol, pan) { noise(0.09, 150, 1.5, 0.35 * vol, pan); },

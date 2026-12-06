@@ -61,6 +61,27 @@
     alarmEvery: 5,
   };
 
+  const BASE = { ...TUNING };
+
+  // ---------- 설정 (localStorage) ----------
+  const SETTINGS = loadSettings();
+  function loadSettings() {
+    const d = { volume: 0.6, shake: true, captions: true, contrast: false, speed: 1, hard: false };
+    try { return { ...d, ...JSON.parse(localStorage.getItem('echoThief.settings') || '{}') }; } catch (e) { return d; }
+  }
+  function saveSettings() {
+    try { localStorage.setItem('echoThief.settings', JSON.stringify(SETTINGS)); } catch (e) { /* 무시 */ }
+  }
+  function applyDifficulty() {
+    const h = SETTINGS.hard;
+    TUNING.visionRange = BASE.visionRange * (h ? 1.25 : 1);
+    TUNING.guardSpeed = BASE.guardSpeed * (h ? 1.15 : 1);
+    TUNING.guardAlertSpeed = BASE.guardAlertSpeed * (h ? 1.15 : 1);
+    TUNING.guardChaseSpeed = BASE.guardChaseSpeed * (h ? 1.1 : 1);
+  }
+  applyDifficulty();
+  const contrast = () => (SETTINGS.contrast ? 1.7 : 1);
+
   // ---------- 유틸 ----------
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const dist = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
@@ -87,6 +108,7 @@
   }
   window.addEventListener('resize', fitCanvas);
   fitCanvas();
+  setTimeout(() => Sfx.setVolume(SETTINGS.volume), 0);
 
   // ---------- 상태 ----------
   const S = {
@@ -133,6 +155,19 @@
     ghostReplay: null,
     decoys: [],
     maskFlashed: false,
+    exits: [],
+    slowT: 0,
+    captions: {},
+    tip: null,
+    tipsSeen: new Set(),
+    menuIndex: 0,
+    menuFrom: 'play',
+    isTouch: false,
+    joyId: null,
+    touchOrigin: null,
+    touchMove: null,
+    stoneArmed: false,
+    tutorial: null,
   };
 
   function loadProgress() {
@@ -147,7 +182,12 @@
     try { localStorage.setItem('echoThief.progress', JSON.stringify(S.progress)); } catch (e) { /* 무시 */ }
   }
 
-  function setScreen(s) { S.screen = s; S.screenT = 0; }
+  function setScreen(s) {
+    if (s === 'title' || s === 'end') Sfx.stopAmbience();
+    if (s === 'paused' || s === 'settings') S.menuIndex = 0;
+    S.screen = s;
+    S.screenT = 0;
+  }
 
   // ---------- 레벨 로딩 ----------
   function loadLevel(i) {
@@ -167,6 +207,7 @@
     S.pulses = [];
     S.stones = [];
     S.exit = null;
+    S.exits = [];
     S.bell = null;
     S.cues = [];
     S.maskT = 0;
@@ -188,7 +229,7 @@
         S.grid[y * W + x] = ch === '#' ? 1 : ch === ',' ? 2 : ch === '%' ? 3 : ch === '~' ? 4 : 0;
         if (ch === 'P') S.player = makePlayer(cx, cy, L.stones || 0);
         else if (ch === '$') S.treasures.push({ x: cx, y: cy, taken: false, humT: Math.random() * 2, seenT: -99, known: false });
-        else if (ch === 'E') S.exit = { x: cx, y: cy, humT: 0.5, seenT: -99, known: false };
+        else if (ch === 'E') S.exits.push({ x: cx, y: cy, humT: 0.5 + S.exits.length, seenT: -99, known: false, sealed: false });
         else if (ch === 'B') S.bell = { x: cx, y: cy, t: L.bell || 9, every: L.bell || 9, seenT: -99, known: true };
         else if (ch === '*') S.pickups.push({ x: cx, y: cy, taken: false, seenT: -99, known: false });
         else if (ch >= 'a' && ch <= 'z') waypoints[ch] = { tx: x, ty: y };
@@ -210,6 +251,11 @@
     S.shake = 0;
     S.lastNoise = { r: 0, t: -99, heard: false };
     S.caughtInfo = null;
+    S.exit = S.exits[0] || null;
+    S.slowT = 0;
+    S.captions = {};
+    S.tip = null;
+    S.tutorial = { start: 0, clapped: false, moved: false };
     S.noisePar = computeNoisePar();
     updateCamera(true);
   }
@@ -425,6 +471,18 @@
     S.cues.push({ x, y, color, t: S.time, k: 1 - d / maxD });
   }
 
+  // 소리 자막: 화면 아래에 소리의 종류와 방향을 글로 보여 준다
+  const ARROWS = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+  function caption(key, label, x, y) {
+    if (!SETTINGS.captions || !S.player) return;
+    const p = S.player;
+    const d = dist(p.x, p.y, x, y);
+    const a = Math.atan2(y - p.y, x - p.x);
+    const arrow = d < 40 ? '•' : ARROWS[(Math.round(a / (Math.PI / 4)) + 8) % 8];
+    const near = d < 120 ? '아주 가까이' : d < 280 ? '가까이' : '멀리';
+    S.captions[key] = { text: `${arrow} ${label} · ${near}`, t: S.time, danger: key[0] === 'g' || key === 'alarm' || key === 'shout' };
+  }
+
   function markGravel(x, y, radius) {
     const t0x = Math.max(0, Math.floor((x - radius) / TILE)), t1x = Math.min(S.W - 1, Math.floor((x + radius) / TILE));
     const t0y = Math.max(0, Math.floor((y - radius) / TILE)), t1y = Math.min(S.H - 1, Math.floor((y + radius) / TILE));
@@ -462,7 +520,7 @@
         if (p.revealGuards) S.guards.forEach(reveal);
         S.treasures.forEach((t) => !t.taken && reveal(t));
         S.pickups.forEach((t) => !t.taken && reveal(t));
-        if (S.exit) reveal(S.exit);
+        S.exits.forEach(reveal);
       }
     }
     S.pulses = S.pulses.filter((p) => p.t * p.speed < p.radius + 10 || p.t < p.radius / p.speed + p.fade);
@@ -475,9 +533,10 @@
     const tx = target ? target.x : x, ty = target ? target.y : y;
     for (const gd of S.guards) {
       if (gd === source) continue;
-      const d = dist(x, y, gd.x, gd.y);
+      // 반사된 소리는 반사 지점에서 퍼진 것처럼 들린다
+      const d = dist(tx, ty, gd.x, gd.y);
       if (d > radius) continue;
-      const los = kind === 'shout' || lineOfSight(x, y, gd.x, gd.y);
+      const los = kind === 'shout' || lineOfSight(tx, ty, gd.x, gd.y);
       const eff = los ? radius : radius * TUNING.occludedHearing;
       if (d > eff) continue;
       count++;
@@ -528,9 +587,60 @@
     if (S.screen === 'play') {
       if (S.mouse.y > HUD_H) { const w = toWorld(S.mouse); throwStone(w.x, w.y); }
     } else if (S.screen === 'title') handleTitleClick(S.mouse);
+    else if (S.screen === 'paused' || S.screen === 'settings') menuClick(S.mouse);
     else advanceScreen();
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ---------- 터치 ----------
+  const touchPt = (t) => toCanvas(t);
+  const inCircle = (m, b) => dist(m.x, m.y, b.x, b.y) <= b.r;
+  canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    Sfx.unlock();
+    S.isTouch = true;
+    for (const t of e.changedTouches) {
+      const m = touchPt(t);
+      if (S.screen !== 'play') {
+        S.mouse = m;
+        if (S.screen === 'title') handleTitleClick(m);
+        else if (S.screen === 'paused' || S.screen === 'settings') menuClick(m);
+        else if (S.screen === 'end') { if (S.screenT > 2) setScreen('title'); }
+        else advanceScreen();
+        return;
+      }
+      const T = touchLayout();
+      if (inCircle(m, T.clap)) { clap(); continue; }
+      if (inCircle(m, T.pause)) { setScreen('paused'); continue; }
+      if (S.player.stones > 0 && inCircle(m, T.stone)) { S.stoneArmed = !S.stoneArmed; continue; }
+      if (m.x < VIEW_W * 0.45 && S.joyId == null) {
+        S.joyId = t.identifier;
+        S.touchOrigin = m;
+        S.touchMove = { dx: 0, dy: 0 };
+        continue;
+      }
+      // 오른쪽 탭: 조준 지점 지정, 돌이 준비됐으면 던지기
+      S.mouse = m;
+      if (S.stoneArmed && m.y > HUD_H) { const w = toWorld(m); throwStone(w.x, w.y); S.stoneArmed = false; }
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier !== S.joyId) continue;
+      const m = touchPt(t);
+      let dx = m.x - S.touchOrigin.x, dy = m.y - S.touchOrigin.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 60) { dx *= 60 / d; dy *= 60 / d; }
+      S.touchMove = { dx, dy };
+    }
+  }, { passive: false });
+  const endTouch = (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === S.joyId) { S.joyId = null; S.touchMove = null; S.touchOrigin = null; }
+  };
+  canvas.addEventListener('touchend', endTouch, { passive: false });
+  canvas.addEventListener('touchcancel', endTouch, { passive: false });
 
   const inputReady = () => S.screenT > 0.6;
 
@@ -542,6 +652,7 @@
           const n = +code.slice(5) - 1;
           if (n < S.progress.unlocked && n < window.LEVELS.length) startLevel(n);
         } else if (code === 'KeyM') Sfx.toggleMute();
+        else if (code === 'KeyO') setScreen('settings');
         break;
       case 'intro':
         if ((code === 'Enter' || code === 'Space') && S.screenT > 0.3) setScreen('play');
@@ -554,13 +665,12 @@
         else if (code === 'KeyM') Sfx.toggleMute();
         break;
       case 'paused':
-        if (code === 'Escape' || code === 'KeyP' || code === 'Enter') setScreen('play');
-        else if (code === 'KeyQ') setScreen('title');
-        else if (code === 'KeyR') startLevel(S.levelIndex, true);
-        else if (code === 'KeyM') Sfx.toggleMute();
+      case 'settings':
+        if (code === 'KeyM') Sfx.toggleMute();
+        else menuInput(code);
         break;
       case 'caught':
-        if (!inputReady() || S.screenT < 1.0) break;
+        if (S.screenT < 0.8) break;
         if (code === 'Enter' || code === 'Space') retry();
         else if (code === 'KeyR') startLevel(S.levelIndex, true);
         else if (code === 'Escape') setScreen('title');
@@ -572,23 +682,26 @@
         else if (code === 'Escape') setScreen('title');
         break;
       case 'end':
-        if ((code === 'Enter' || code === 'Escape') && inputReady()) setScreen('title');
+        if ((code === 'Enter' || code === 'Escape') && S.screenT > 2) setScreen('title');
         break;
     }
   }
 
   function advanceScreen() {
     if (S.screen === 'intro') { if (S.screenT > 0.3) setScreen('play'); }
-    else if (S.screen === 'caught') { if (S.screenT >= 1.0) retry(); }
+    else if (S.screen === 'caught') { if (S.screenT >= 0.8) retry(); }
     else if (S.screen === 'win') {
       if (!inputReady()) return;
       if (S.levelIndex + 1 < window.LEVELS.length) startLevel(S.levelIndex + 1);
       else setScreen('end');
     } else if (S.screen === 'end') { if (inputReady()) setScreen('title'); }
-    else if (S.screen === 'paused') setScreen('play');
   }
 
+  function settingsButtonRect() { return { x: VIEW_W - 90, y: 16, w: 70, h: 28 }; }
+
   function handleTitleClick(m) {
+    const sb = settingsButtonRect();
+    if (m.x >= sb.x && m.x <= sb.x + sb.w && m.y >= sb.y && m.y <= sb.y + sb.h) { setScreen('settings'); return; }
     const n = window.LEVELS.length;
     for (let i = 0; i < n; i++) {
       const b = levelButtonRect(i, n);
@@ -601,21 +714,41 @@
 
   function startLevel(i, skipIntro = false) {
     loadLevel(i);
+    Sfx.ambience(window.LEVELS[i].ambience || 'hall');
     S.checkpoint = null;
     setScreen(skipIntro ? 'play' : 'intro');
     keys.clear();
   }
 
   // 체크포인트: 보물을 훔칠 때마다 저장
+  // 고정 경비원의 시야 안이면 위험한 위치
+  function postSees(x, y) {
+    for (const gd of S.guards) {
+      if (gd.path.length !== 1) continue;
+      const px = gd.path[0].tx * TILE + TILE / 2, py = gd.path[0].ty * TILE + TILE / 2;
+      const d = dist(px, py, x, y);
+      const a = Math.atan2(y - py, x - px);
+      if (d < TUNING.visionRange + 24 && Math.abs(angDiff(gd.postDir ?? 0, a)) < TUNING.visionHalfAngle + 0.25 && lineOfSight(px, py, x, y)) return true;
+    }
+    return false;
+  }
+
   function saveCheckpoint() {
     const p = S.player;
+    // 체크포인트는 최근 1.5초의 발자취 중 고정 경비원에게 보이지 않는 가장 최근 위치
+    let safe = { x: p.x, y: p.y };
+    if (postSees(p.x, p.y)) {
+      const cand = S.trail.slice().reverse().find((q) => !postSees(q.x, q.y));
+      safe = cand ? { x: cand.x, y: cand.y } : S.trail[0] || safe;
+    }
     S.checkpoint = {
-      x: p.x, y: p.y, stones: p.stones, treasure: p.treasure,
+      x: safe.x, y: safe.y, stones: p.stones, treasure: p.treasure,
       taken: S.treasures.map((t) => t.taken),
       pickups: S.pickups.map((t) => t.taken),
       known: S.known.slice(),
       knownGravel: S.knownGravel.slice(),
-      knownEnt: [S.treasures.map((t) => t.known), S.pickups.map((t) => t.known), S.exit ? S.exit.known : false],
+      knownEnt: [S.treasures.map((t) => t.known), S.pickups.map((t) => t.known), S.exits.map((e) => e.known)],
+      sealed: S.exits.map((e) => e.sealed),
       stats: { ...S.stats },
       time: S.levelTime,
       alarm: S.alarm,
@@ -631,7 +764,7 @@
       p.x = cp.x; p.y = cp.y; p.stones = cp.stones; p.treasure = cp.treasure;
       S.treasures.forEach((t, i) => { t.taken = cp.taken[i]; t.known = cp.knownEnt[0][i]; });
       S.pickups.forEach((t, i) => { t.taken = cp.pickups[i]; t.known = cp.knownEnt[1][i]; });
-      if (S.exit) S.exit.known = cp.knownEnt[2];
+      S.exits.forEach((e, i) => { e.known = cp.knownEnt[2][i]; e.sealed = cp.sealed[i]; });
       S.known.set(cp.known);
       S.knownGravel.set(cp.knownGravel);
       S.levelTime = cp.time;
@@ -647,7 +780,7 @@
       }
       updateCamera(true);
       flash('체크포인트에서 다시 시작');
-      if (cp.alarm) { startAlarm(); S.alarmT = 2.5; }
+      if (cp.alarm) { startAlarm(true); S.alarmT = 2.5; }
     }
     // 발각·소음 기록은 재시작해도 유지된다 (별 평가 공정성)
     S.stats = { ...prevStats, retries: (prevStats.retries || 0) + 1 };
@@ -724,6 +857,13 @@
     if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
     p.sneaking = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    if (S.touchMove) {
+      const d = Math.hypot(S.touchMove.dx, S.touchMove.dy);
+      if (d > 10) { mx = S.touchMove.dx / d; my = S.touchMove.dy / d; p.sneaking = d < 40; }
+      else p.sneaking = true; // 손가락을 대고 멈추면 숨 고르기
+      // 대리석 위에서 박수 방향: 이동 방향
+      if (d > 10) S.mouse = { x: (p.x - S.cam.x) * ZOOM + mx * 200, y: (p.y - S.cam.y) * ZOOM + HUD_H + my * 200 };
+    }
     p.moving = mx !== 0 || my !== 0;
     const ox = p.x, oy = p.y;
     const wasHidden = p.hidden;
@@ -772,6 +912,8 @@
         Sfx.pickup();
         const left = S.treasures.filter((x) => !x.taken).length;
         flash(left ? `보물 획득! 남은 보물 ${left}개 · 체크포인트 저장` : '모든 보물을 훔쳤다! 출구로!');
+        S.slowT = 0.45;
+        emitPulse(t.x, t.y, 150, 'treasure', { fade: 1.2, ringAlpha: 1, ringWidth: 3, wallAlpha: 0.6, speed: 260 });
         saveCheckpoint();
         if (!left && S.level.alarm) startAlarm();
       }
@@ -784,9 +926,11 @@
         Sfx.stone(1, 0);
       }
     }
-    if (S.exit && dist(p.x, p.y, S.exit.x, S.exit.y) < 18) {
+    for (const e of S.exits) {
+      if (dist(p.x, p.y, e.x, e.y) >= 18) continue;
       const left = S.treasures.filter((x) => !x.taken).length;
-      if (left === 0) winLevel();
+      if (e.sealed) { if (S.msgT <= 0) { flash('이 출구는 봉쇄됐다 — 다른 출구로!'); Sfx.locked(); } }
+      else if (left === 0) { startExit(e); return; }
       else if (S.msgT <= 0) { flash(`출구가 잠겨 있습니다 — 보물 ${left}개 남음`); Sfx.locked(); }
     }
   }
@@ -859,6 +1003,7 @@
     // 동료를 부르는 외침
     emitPulse(gd.x, gd.y, TUNING.guardShoutR, 'guard', { sound: 'shout', source: gd, fade: 1.0, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.35, cue: 900 });
     flash('발각됐다! 시야를 끊고 도망쳐!');
+    caption('shout', '경비원의 외침!', gd.x, gd.y);
   }
 
   function updateGuards(dt) {
@@ -982,7 +1127,7 @@
           if (gravel) r *= 1.6;
           emitPulse(gd.x, gd.y, r, 'guard', { fade: 0.8, ringAlpha: 0.75, ringWidth: 2, wallAlpha: 0.45, cue: 640 });
           const v = volFor(gd.x, gd.y);
-          if (v > 0) Sfx.guardStep(v, panFor(gd.x));
+          if (v > 0) { Sfx.guardStep(v, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), gd.state === 'chase' ? '경비원이 달려온다' : '경비원 발소리', gd.x, gd.y); }
         }
       } else {
         // 서 있는 경비원도 가끔 몸을 움직이며 작은 소리를 낸다
@@ -991,7 +1136,7 @@
           gd.idleT = 2.2 + Math.random() * 1.8;
           emitPulse(gd.x, gd.y, 46, 'guard', { fade: 0.7, ringAlpha: 0.65, ringWidth: 2, wallAlpha: 0.35, speed: 150, cue: 500 });
           const v = volFor(gd.x, gd.y);
-          if (v > 0) Sfx.guardStep(v * 0.5, panFor(gd.x));
+          if (v > 0) { Sfx.guardStep(v * 0.5, panFor(gd.x)); caption('g' + S.guards.indexOf(gd), '경비원이 서 있다', gd.x, gd.y); }
         }
       }
       if (gd.icon && gd.state === 'patrol' && S.time - gd.iconT > 1.5) gd.icon = '';
@@ -1006,11 +1151,11 @@
         t.humT = TUNING.humEvery;
         emitPulse(t.x, t.y, TUNING.humR, 'treasure', { fade: 0.5, ringAlpha: 0.7, ringWidth: 2, wallAlpha: 0, speed: 90, cue: 900 });
         const v = volFor(t.x, t.y);
-        if (v > 0.03) Sfx.treasureHum(v, panFor(t.x));
+        if (v > 0.03) { Sfx.treasureHum(v, panFor(t.x)); caption('t' + S.treasures.indexOf(t), '보물 울림', t.x, t.y); }
       }
     }
-    if (S.exit) {
-      const e = S.exit;
+    for (const e of S.exits) {
+      if (e.sealed) continue;
       e.humT -= dt;
       if (e.humT <= 0) {
         const open = S.treasures.every((t) => t.taken);
@@ -1018,6 +1163,7 @@
         emitPulse(e.x, e.y, open ? TUNING.humR * 2.5 : TUNING.humR, 'exit', { fade: 0.5, ringAlpha: open ? 0.7 : 0.4, wallAlpha: open ? 0.3 : 0, speed: open ? 140 : 70, cue: open ? 5000 : 900 });
         const v = volFor(e.x, e.y);
         if (v > 0.03 || open) Sfx.exitHum(Math.max(v, open ? 0.3 : 0), panFor(e.x));
+        if (open || v > 0.2) caption('exit' + S.exits.indexOf(e), '출구 울림', e.x, e.y);
       }
     }
   }
@@ -1033,13 +1179,22 @@
       S.maskFlashed = false;
       emitPulse(b.x, b.y, TUNING.bellR, 'bell', { fade: 2.6, ringAlpha: 0.9, ringWidth: 4, wallAlpha: 0.8, reveals: true, revealGuards: false, remember: true, speed: 420, cue: 5000 });
       Sfx.bell(clamp(volFor(b.x, b.y) + 0.3, 0, 1), panFor(b.x));
+      caption('bell', '종소리 — 3초간 당신의 소리가 묻힌다', b.x, b.y);
     }
   }
 
-  function startAlarm() {
+  function startAlarm(restoring) {
     S.alarm = true;
     S.alarmT = 0.5;
-    flash('경보! 경비원들이 몰려온다 — 출구로!');
+    Sfx.alarmLoop(true);
+    if (!restoring && S.exits.length > 1) {
+      const i = Math.floor(Math.random() * S.exits.length);
+      S.exits[i].sealed = true;
+      const open = S.exits.find((e) => !e.sealed);
+      const side = open.x < S.W * TILE / 2 ? '서쪽' : '동쪽';
+      flash(`경보! 출구 하나가 봉쇄됐다 — ${side} 출구로!`);
+      saveCheckpoint();
+    } else if (!restoring) flash('경보! 경비원들이 몰려온다 — 출구로!');
   }
 
   function updateAlarm(dt) {
@@ -1048,6 +1203,7 @@
     if (S.alarmT <= 0) {
       S.alarmT = TUNING.alarmEvery;
       Sfx.siren();
+      caption('alarm', '경보 사이렌 — 경비원들이 모여든다', S.player.x, S.player.y);
       const p = S.player;
       for (const gd of S.guards) {
         if (gd.state === 'chase') continue;
@@ -1059,6 +1215,29 @@
         gd.iconT = S.time;
       }
     }
+  }
+
+  function showTip(id, text) {
+    if (S.tipsSeen.has(id)) return;
+    S.tipsSeen.add(id);
+    S.tip = { text, t: S.time };
+  }
+
+  function updateTips() {
+    const p = S.player, tu = S.tutorial, li = S.levelIndex;
+    const tile = tileAt(p.x, p.y);
+    if (li === 0) {
+      if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', '벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.'); }
+      if (!tu.clapped && S.levelTime > 2.5) showTip('clap', S.isTouch ? '오른쪽 아래 박수 버튼을 눌러 보세요.' : 'Space — 어둠 속에서 박수를 쳐 보세요.');
+      if (S.levelTime > 14 && S.treasures.some((t) => !t.taken && !t.known)) showTip('find', '금빛 링과 소리(헤드폰 권장), 화면 가장자리의 금색 삼각형이 보물 방향입니다.');
+      if (S.treasures.every((t) => t.taken)) showTip('exit', '출구가 열렸습니다. 초록 울림을 따라가세요.');
+    }
+    if (S.guards.some((gd) => S.time - gd.seenT < 0.1)) showTip('cone', '붉은 부채꼴은 경비원의 시야입니다. 등 뒤는 안전하고, 가까우면 발소리를 듣습니다.');
+    if (tile === 2) showTip('gravel', '자갈: 살금살금 걸어도 시끄럽습니다.');
+    if (tile === 3) showTip('curtain', '커튼 속: 경비원이 같은 칸에 들어오지 않는 한 보이지 않습니다.');
+    if (tile === 4) showTip('marble', (S.isTouch ? '화면을 탭해 벽을 겨누고' : '마우스로 벽을 겨누고') + ' 박수 — 소리가 그 벽에서 난 것처럼 들립니다. 원 안의 경비원만 속습니다.');
+    if (S.bell && S.maskT > 0) showTip('mask', '종이 울리는 동안 당신의 발소리와 박수는 들리지 않습니다. 돌은 예외!');
+    if (p.stones > 0 && S.levelIndex === 2) showTip('stone', S.isTouch ? '돌 버튼을 누른 뒤 원하는 곳을 탭하면 던집니다.' : '마우스 클릭으로 돌을 던집니다. 착지점 원을 확인하세요.');
   }
 
   function updateTension(dt) {
@@ -1107,6 +1286,13 @@
     emitPulse(S.player.x, S.player.y, 400, 'guard', { fade: 3, ringWidth: 3 });
   }
 
+  function startExit(e) {
+    setScreen('exiting');
+    S.exitAt = { x: e.x, y: e.y };
+    Sfx.alarmLoop(false);
+    emitPulse(e.x, e.y, 220, 'exit', { fade: 1.2, ringAlpha: 1, ringWidth: 4, wallAlpha: 0.8, speed: 300 });
+  }
+
   function winLevel() {
     setScreen('win');
     Sfx.win();
@@ -1141,6 +1327,8 @@
     if (S.msgT > 0) S.msgT -= dt;
     S.shake = Math.max(0, S.shake - dt * 20);
     if (S.screen === 'play') {
+      if (S.slowT > 0) { S.slowT -= dt; dt *= 0.35; }
+      if (SETTINGS.hard) for (let i = 0; i < S.known.length; i++) if (S.known[i] > 0) S.known[i] = Math.max(0, S.known[i] - dt * 0.07);
       S.levelTime += dt;
       S.clapCd = Math.max(0, S.clapCd - dt);
       updatePlayer(dt);
@@ -1149,6 +1337,7 @@
       updateGuards(dt);
       if (S.screen !== 'play') return;
       updateAmbient(dt);
+      updateTips();
       updateBell(dt);
       updateAlarm(dt);
       updateTension(dt);
@@ -1163,12 +1352,15 @@
         if (S.ghost.length > 60) S.ghost.shift();
       }
     } else if (S.screen === 'caught') {
-      const slow = S.screenT < 0.8 ? 0.25 : 1;
+      const slow = S.screenT < 0.6 ? 0.25 : 1;
       updatePulses(dt * slow);
       updateCamera(false);
+    } else if (S.screen === 'exiting') {
+      updatePulses(dt);
+      if (S.screenT > 0.9) winLevel();
     } else if (S.screen === 'win') {
       updatePulses(dt);
-    } else if (S.screen === 'title' || S.screen === 'end') {
+    } else if (S.screen === 'title' || S.screen === 'end' || S.screen === 'settings') {
       updateTitle(dt);
     }
   }
@@ -1192,9 +1384,11 @@
     g.fillStyle = '#000';
     g.fillRect(0, 0, VIEW_W, VIEW_H);
     if (S.screen === 'title') { renderTitle(); return; }
+    if (S.screen === 'settings') { renderTitleRings(); renderPaused(); return; }
     if (S.screen === 'end') { renderTitleRings(); renderEnd(); return; }
     let z = ZOOM;
-    const sx = (Math.random() - 0.5) * S.shake, sy = (Math.random() - 0.5) * S.shake;
+    const sh = SETTINGS.shake ? S.shake : 0;
+    const sx = (Math.random() - 0.5) * sh, sy = (Math.random() - 0.5) * sh;
     g.setTransform(z, 0, 0, z, -S.cam.x * z + sx, -S.cam.y * z + HUD_H + sy);
     renderMemory();
     renderPulses();
@@ -1218,7 +1412,7 @@
         for (let f = 0; f < 4; f++) {
           const k = S.known[base + f];
           if (k <= 0) continue;
-          g.strokeStyle = rgba(COLORS.player, TUNING.memoryAlpha * k);
+          g.strokeStyle = rgba(COLORS.player, TUNING.memoryAlpha * k * contrast());
           g.beginPath();
           if (f === 0) { g.moveTo(x, y); g.lineTo(x + TILE, y); }
           else if (f === 2) { g.moveTo(x, y + TILE); g.lineTo(x + TILE, y + TILE); }
@@ -1276,7 +1470,7 @@
       const r = p.t * p.speed;
       const n = p.hits.length;
       if (r < p.radius) {
-        const ra = p.ringAlpha * (1 - r / p.radius);
+        const ra = p.ringAlpha * (1 - r / p.radius) * contrast();
         const drawRing = (rr, w, a) => {
           if (rr <= 0) return;
           g.strokeStyle = rgba(p.color, a);
@@ -1307,7 +1501,7 @@
         if (h.rev < 0) continue;
         const age = now - h.rev;
         if (age > p.fade) continue;
-        const a = p.wallAlpha * Math.pow(1 - age / p.fade, 1.5) * (0.45 + 0.55 * (1 - h.d / p.radius));
+        const a = p.wallAlpha * Math.pow(1 - age / p.fade, 1.5) * (0.45 + 0.55 * (1 - h.d / p.radius)) * contrast();
         if (a <= 0.01) continue;
         const h2 = p.hits[(i + 1) % n];
         g.strokeStyle = rgba(p.color, a);
@@ -1366,10 +1560,18 @@
         g.fill();
       }
     }
-    if (S.exit) {
-      const e = S.exit;
-      const open = S.treasures.every((t) => t.taken);
-      const a = Math.max(seenAlpha(e, 2.4), e.known ? 0.25 : 0, open ? 0.6 : 0);
+    for (const e of S.exits) {
+      const open = S.treasures.every((t) => t.taken) && !e.sealed;
+      const a = Math.max(seenAlpha(e, 2.4), e.known ? 0.25 : 0, open ? 0.6 : 0, e.sealed ? 0.5 : 0);
+      if (e.sealed) {
+        g.strokeStyle = rgba(COLORS.guard, a);
+        g.lineWidth = 2.5;
+        g.beginPath();
+        g.moveTo(e.x - 8, e.y - 8); g.lineTo(e.x + 8, e.y + 8);
+        g.moveTo(e.x + 8, e.y - 8); g.lineTo(e.x - 8, e.y + 8);
+        g.stroke();
+        continue;
+      }
       if (a > 0) {
         glow(e.x, e.y, open ? 34 : 20, COLORS.exit, (open ? 0.6 : 0.3) * a);
         g.strokeStyle = rgba(COLORS.exit, a);
@@ -1467,7 +1669,7 @@
       g.fillText('?', dc.x, dc.y);
     }
     // 잡힌 뒤: 마지막 6초의 경비원 동선 유령 리플레이
-    if (S.screen === 'caught' && S.screenT > 0.8 && S.ghostReplay && S.ghostReplay.length > 1) {
+    if (S.screen === 'caught' && S.screenT > 0.6 && S.ghostReplay && S.ghostReplay.length > 1) {
       const fr = S.ghostReplay;
       const n = fr[0].g.length;
       for (let i = 0; i < n; i++) {
@@ -1483,7 +1685,7 @@
       fr.forEach((f, j) => (j ? g.lineTo(f.p.x, f.p.y) : g.moveTo(f.p.x, f.p.y)));
       g.stroke();
       g.setLineDash([]);
-      const k = Math.floor(((S.screenT - 0.8) * 10) % fr.length);
+      const k = Math.floor(((S.screenT - 0.6) * 10) % fr.length);
       const f = fr[k];
       f.g.forEach((q) => { g.fillStyle = rgba(COLORS.guard, 0.8); g.beginPath(); g.arc(q.x, q.y, 6, 0, Math.PI * 2); g.fill(); });
       g.fillStyle = rgba(COLORS.player, 0.8);
@@ -1493,6 +1695,15 @@
     }
     // 플레이어
     const p = S.player;
+    if (S.screen === 'exiting') {
+      const k = clamp(S.screenT / 0.9, 0, 1);
+      glow(S.exitAt.x, S.exitAt.y, 30 + 60 * k, COLORS.exit, 0.6 * (1 - k));
+      g.fillStyle = rgba(COLORS.player, 1 - k);
+      g.beginPath();
+      g.arc(p.x + (S.exitAt.x - p.x) * k, p.y + (S.exitAt.y - p.y) * k, 5 * (1 - k) + 0.5, 0, Math.PI * 2);
+      g.fill();
+      return;
+    }
     const heard = S.time - p.heardT < 0.8;
     glow(p.x, p.y, 26, heard ? COLORS.guard : p.hidden ? COLORS.curtain : COLORS.player, 0.35);
     g.fillStyle = rgba(p.hidden ? COLORS.curtain : COLORS.player, 1);
@@ -1512,6 +1723,24 @@
       g.beginPath();
       g.arc(p.x, p.y, 16, aim - 0.35, aim + 0.35);
       g.stroke();
+      const tgt = reverbTarget(p.x, p.y);
+      if (tgt) {
+        g.setLineDash([2, 6]);
+        g.strokeStyle = rgba(COLORS.marble, 0.25);
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(tgt.x, tgt.y);
+        g.stroke();
+        g.strokeStyle = rgba(COLORS.guard, 0.18);
+        g.beginPath();
+        g.arc(tgt.x, tgt.y, TUNING.clapR, 0, Math.PI * 2);
+        g.stroke();
+        g.setLineDash([]);
+        g.strokeStyle = rgba(COLORS.marble, 0.7);
+        g.beginPath();
+        g.arc(tgt.x, tgt.y, 7, 0, Math.PI * 2);
+        g.stroke();
+      }
     }
     // 돌 조준: 착지점 표시
     if (S.screen === 'play' && p.stones > 0 && S.mouse.y > HUD_H) {
@@ -1600,11 +1829,80 @@
       g.strokeRect(5, HUD_H + 5, VIEW_W - 10, VIEW_H - HUD_H - 10);
     }
     renderCues();
+    renderCaptions();
+    if (S.tip && S.time - S.tip.t < 6) {
+      const a = Math.min(1, (6 - (S.time - S.tip.t)) / 0.8, (S.time - S.tip.t) / 0.3);
+      g.font = '15px "Noto Sans KR", system-ui, sans-serif';
+      const w = g.measureText(S.tip.text).width + 36;
+      const ty = VIEW_H - 92;
+      g.fillStyle = `rgba(10,30,36,${0.85 * a})`;
+      g.fillRect(VIEW_W / 2 - w / 2, ty - 18, w, 36);
+      g.strokeStyle = rgba(COLORS.player, 0.6 * a);
+      g.strokeRect(VIEW_W / 2 - w / 2 + 0.5, ty - 17.5, w - 1, 35);
+      text(S.tip.text, VIEW_W / 2, ty, 15, [230, 250, 255], 'center', a);
+    }
+    if (S.isTouch && S.screen === 'play') renderTouchControls();
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, HUD_H + 34, 19, [255, 255, 255], 'center', Math.min(1, S.msgT));
     if (S.screen === 'play' && S.levelTime < 9 && L.hint) {
-      text(L.hint, VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85);
+      text(S.isTouch ? L.hint.replace('Space로', '박수 버튼으로').replace('Shift로', '조이스틱을 살짝 기울여').replace('클릭해서', '돌 버튼을 누르고 탭해서') : L.hint, VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85);
     }
-    if (S.screen === 'play') text('Esc 일시정지 · R 재시작 · M 소리', VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
+    if (S.screen === 'play' && !S.isTouch) text('Esc 메뉴·설정 · R 재시작 · M 소리', VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
+  }
+
+  function renderCaptions() {
+    if (!SETTINGS.captions) return;
+    const list = Object.values(S.captions).filter((c) => S.time - c.t < 1.8).sort((a, b) => b.t - a.t).slice(0, 4);
+    list.forEach((c, i) => {
+      const a = Math.min(1, (1.8 - (S.time - c.t)) / 0.6);
+      const y = VIEW_H - 20 - i * 20;
+      g.font = '13px "Noto Sans KR", system-ui, sans-serif';
+      const w = g.measureText(c.text).width + 14;
+      g.fillStyle = `rgba(0,0,0,${0.6 * a})`;
+      g.fillRect(10, y - 9, w, 18);
+      text(c.text, 17, y, 13, c.danger ? [255, 150, 140] : [220, 230, 235], 'left', a);
+    });
+  }
+
+  function renderTouchControls() {
+    const T = touchLayout();
+    if (S.touchMove && S.touchOrigin) {
+      g.strokeStyle = rgba(COLORS.player, 0.35);
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(S.touchOrigin.x, S.touchOrigin.y, 60, 0, Math.PI * 2);
+      g.stroke();
+      g.strokeStyle = rgba(COLORS.player, 0.18);
+      g.beginPath();
+      g.arc(S.touchOrigin.x, S.touchOrigin.y, 40, 0, Math.PI * 2);
+      g.stroke();
+      g.fillStyle = rgba(COLORS.player, 0.5);
+      g.beginPath();
+      g.arc(S.touchOrigin.x + S.touchMove.dx, S.touchOrigin.y + S.touchMove.dy, 18, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      text('왼쪽을 끌어 이동 · 살짝 = 살금살금', 20, VIEW_H - 110, 12, [180, 190, 200], 'left', 0.5);
+    }
+    const btn = (b, label, on) => {
+      g.fillStyle = on ? rgba(COLORS.player, 0.35) : 'rgba(255,255,255,0.06)';
+      g.strokeStyle = rgba(COLORS.player, on ? 0.9 : 0.45);
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      text(label, b.x, b.y, 15, [230, 250, 255], 'center', 0.9, 'bold');
+    };
+    btn(T.clap, '박수', S.clapCd <= 0);
+    if (S.player.stones > 0) btn(T.stone, S.stoneArmed ? '탭→' : `돌 ${S.player.stones}`, S.stoneArmed);
+    btn(T.pause, 'Ⅱ', false);
+  }
+
+  function touchLayout() {
+    return {
+      clap: { x: VIEW_W - 85, y: VIEW_H - 95, r: 52 },
+      stone: { x: VIEW_W - 200, y: VIEW_H - 60, r: 36 },
+      pause: { x: VIEW_W - 40, y: HUD_H + 34, r: 22 },
+    };
   }
 
   function renderCues() {
@@ -1656,9 +1954,9 @@
   }
 
   function renderCaught() {
-    if (S.screenT < 0.8) {
+    if (S.screenT < 0.6) {
       // 슬로모션 동안 붉은 비네트
-      const a = S.screenT / 0.8;
+      const a = S.screenT / 0.6;
       const grd = g.createRadialGradient(VIEW_W / 2, VIEW_H / 2, 200, VIEW_W / 2, VIEW_H / 2, 600);
       grd.addColorStop(0, 'rgba(120,0,0,0)');
       grd.addColorStop(1, `rgba(120,0,0,${0.5 * a})`);
@@ -1673,7 +1971,7 @@
     text('붙잡혔다!', VIEW_W / 2, cy - 52, 32, COLORS.guard, 'center', 1, 'bold');
     text(ci.reason || '', VIEW_W / 2, cy - 14, 17, [235, 235, 235]);
     text('💡 ' + (ci.tip || ''), VIEW_W / 2, cy + 16, 15, COLORS.treasure, 'center', 0.9);
-    const ready = S.screenT >= 1.0;
+    const ready = S.screenT >= 0.8;
     const retryLabel = S.checkpoint ? 'Enter: 체크포인트에서 재시작' : 'Enter: 다시 시도';
     text('점선: 마지막 6초 동안의 경비원(빨강)과 당신(청록) 동선', VIEW_W / 2, cy < VIEW_H / 2 ? cy + 100 : cy - 100, 12, [200, 200, 200], 'center', 0.6);
     text(`${retryLabel}    R: 처음부터    Esc: 타이틀`, VIEW_W / 2, cy + 52, 14, [200, 200, 200], 'center', ready ? 0.8 : 0.3);
@@ -1698,22 +1996,94 @@
     text(last ? 'Enter: 엔딩    R: 다시' : 'Enter: 다음 레벨    R: 다시    Esc: 타이틀', VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
   }
 
-  function renderPaused() {
-    panel(200);
-    text('일시정지', VIEW_W / 2, VIEW_H / 2 - 50, 34, [255, 255, 255], 'center', 1, 'bold');
-    text('Esc: 계속    R: 다시 시작    Q: 타이틀    M: 음소거', VIEW_W / 2, VIEW_H / 2 + 5, 16, [200, 200, 200]);
-    text('이동 WASD · 살금살금 Shift(멈추면 숨 고르기) · 박수 Space · 돌 클릭', VIEW_W / 2, VIEW_H / 2 + 40, 14, [160, 170, 180], 'center', 0.8);
+  function menuItems() {
+    const inGame = S.screen === 'paused';
+    const items = [];
+    if (inGame) items.push({ label: '계속하기', act: () => setScreen('play') });
+    if (inGame) items.push({ label: '다시 시작', act: () => startLevel(S.levelIndex, true) });
+    items.push({ label: `볼륨  ${Math.round(SETTINGS.volume * 100)}%`, adj: (d) => { SETTINGS.volume = clamp(Math.round((SETTINGS.volume + d * 0.1) * 10) / 10, 0, 1); Sfx.setVolume(SETTINGS.volume); } });
+    items.push({ label: `소리 자막  ${SETTINGS.captions ? '켬' : '끔'}`, adj: () => { SETTINGS.captions = !SETTINGS.captions; } });
+    items.push({ label: `고대비  ${SETTINGS.contrast ? '켬' : '끔'}`, adj: () => { SETTINGS.contrast = !SETTINGS.contrast; } });
+    items.push({ label: `화면 흔들림  ${SETTINGS.shake ? '켬' : '끔'}`, adj: () => { SETTINGS.shake = !SETTINGS.shake; } });
+    items.push({ label: `게임 속도  ${SETTINGS.speed === 1 ? '보통' : '느리게 (0.75배)'}`, adj: () => { SETTINGS.speed = SETTINGS.speed === 1 ? 0.75 : 1; } });
+    if (allCleared()) items.push({ label: `하드 모드  ${SETTINGS.hard ? '켬' : '끔'}`, adj: () => { SETTINGS.hard = !SETTINGS.hard; applyDifficulty(); } });
+    items.push({ label: inGame ? '타이틀로' : '돌아가기', act: () => setScreen('title') });
+    return items;
   }
 
+  function allCleared() { return S.progress.unlocked >= window.LEVELS.length && S.progress.stars[String(window.LEVELS.length - 1)] > 0; }
+
+  function menuRect(i, n) {
+    const h = 34, top = VIEW_H / 2 - (n * h) / 2 + 20;
+    return { x: VIEW_W / 2 - 170, y: top + i * h - h / 2, w: 340, h };
+  }
+
+  function menuInput(code) {
+    const items = menuItems();
+    const it = items[S.menuIndex];
+    if (code === 'ArrowUp' || code === 'KeyW') S.menuIndex = (S.menuIndex + items.length - 1) % items.length;
+    else if (code === 'ArrowDown' || code === 'KeyS') S.menuIndex = (S.menuIndex + 1) % items.length;
+    else if ((code === 'ArrowLeft' || code === 'KeyA') && it.adj) { it.adj(-1); saveSettings(); }
+    else if ((code === 'ArrowRight' || code === 'KeyD') && it.adj) { it.adj(1); saveSettings(); }
+    else if (code === 'Enter' || code === 'Space') { if (it.act) it.act(); else if (it.adj) { it.adj(1); saveSettings(); } }
+    else if (code === 'Escape' || code === 'KeyP') setScreen(S.screen === 'paused' ? 'play' : 'title');
+    else if (code === 'KeyR' && S.screen === 'paused') startLevel(S.levelIndex, true);
+    else if (code === 'KeyQ' && S.screen === 'paused') setScreen('title');
+  }
+
+  function menuClick(m) {
+    const items = menuItems();
+    items.forEach((it, i) => {
+      const r = menuRect(i, items.length);
+      if (m.x >= r.x && m.x <= r.x + r.w && m.y >= r.y && m.y <= r.y + r.h) {
+        S.menuIndex = i;
+        if (it.act) it.act();
+        else if (it.adj) { it.adj(m.x < r.x + r.w / 2 ? -1 : 1); saveSettings(); }
+      }
+    });
+  }
+
+  function renderPaused() {
+    const items = menuItems();
+    panel(items.length * 34 + 120);
+    text(S.screen === 'paused' ? '일시정지' : '설정', VIEW_W / 2, VIEW_H / 2 - (items.length * 34) / 2 - 30, 30, [255, 255, 255], 'center', 1, 'bold');
+    items.forEach((it, i) => {
+      const r = menuRect(i, items.length);
+      const sel = i === S.menuIndex;
+      if (sel) {
+        g.fillStyle = rgba(COLORS.player, 0.12);
+        g.fillRect(r.x, r.y, r.w, r.h);
+      }
+      text((sel ? '▸ ' : '') + it.label + (it.adj && sel ? '   ◂ ▸' : ''), VIEW_W / 2, r.y + r.h / 2, 16, sel ? [255, 255, 255] : [180, 190, 200], 'center', 1, sel ? 'bold' : '');
+    });
+    text('↑↓ 선택 · ←→ 변경 · Enter 확인 · Esc 닫기', VIEW_W / 2, VIEW_H / 2 + (items.length * 34) / 2 + 45, 13, [150, 160, 170], 'center', 0.7);
+  }
+
+  const ENDING = [
+    '금고 문이 닫히고, 마지막 메아리가 복도 끝에서 사라졌다.',
+    '경비원들은 끝내 당신의 얼굴을 보지 못했다.',
+    '그들이 본 것은 벽 위를 스쳐 간 청록빛 선 몇 줄뿐.',
+    '빛이 없는 곳에서 길을 아는 법 — 소리를 내고, 돌아오는 것을 듣는 것.',
+    '어둠은 당신의 적이 아니었다. 어둠은 당신의 지도였다.',
+  ];
+
   function renderEnd() {
-    panel(280);
-    let total = 0;
-    for (let i = 0; i < window.LEVELS.length; i++) total += S.progress.stars[String(i)] || 0;
-    text('모든 금고를 털었다', VIEW_W / 2, VIEW_H / 2 - 80, 36, COLORS.treasure, 'center', 1, 'bold');
-    text('어둠 속에서 당신의 메아리만이 길을 알고 있었다.', VIEW_W / 2, VIEW_H / 2 - 25, 18, [220, 220, 220]);
-    text(`모은 별 ${total} / ${window.LEVELS.length * 3}`, VIEW_W / 2, VIEW_H / 2 + 20, 20, COLORS.treasure);
-    text('별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', VIEW_W / 2, VIEW_H / 2 + 55, 14, [180, 180, 180], 'center', 0.8);
-    text('Enter: 타이틀로', VIEW_W / 2, VIEW_H / 2 + 95, 15, COLORS.player, 'center', 0.8);
+    const t = S.screenT;
+    let total = 0, noise = 0, time = 0;
+    for (let i = 0; i < window.LEVELS.length; i++) {
+      total += S.progress.stars[String(i)] || 0;
+      const b = S.progress.best[String(i)];
+      if (b) { noise += b.noise; time += b.time; }
+    }
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    g.fillRect(0, 0, VIEW_W, VIEW_H);
+    text('모든 금고를 털었다', VIEW_W / 2, 90, 40, COLORS.treasure, 'center', clamp(t / 1, 0, 1), 'bold');
+    ENDING.forEach((line, i) => text(line, VIEW_W / 2, 160 + i * 34, 17, [225, 230, 235], 'center', clamp((t - 1 - i * 1.4) / 1, 0, 1)));
+    const st = clamp((t - 1 - ENDING.length * 1.4) / 1, 0, 1);
+    text(`모은 별 ${total} / ${window.LEVELS.length * 3}   ·   최저 소음 합계 ${Math.round(noise)}   ·   기록 시간 합계 ${time.toFixed(1)}초`, VIEW_W / 2, 360, 16, COLORS.treasure, 'center', st);
+    text(total >= window.LEVELS.length * 3 ? '완벽한 도둑. 하드 모드에 도전해 보세요 (설정).' : '하드 모드가 열렸습니다 (설정). 별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', VIEW_W / 2, 392, 14, [190, 200, 210], 'center', st);
+    text('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', VIEW_W / 2, 470, 12, [150, 160, 170], 'center', st * 0.8);
+    text('Enter: 타이틀로', VIEW_W / 2, 530, 15, COLORS.player, 'center', st * 0.9);
   }
 
   function levelButtonRect(i, n) {
@@ -1737,7 +2107,7 @@
     text('메아리 도둑', VIEW_W / 2, 165, 72, [255, 255, 255], 'center', 1, 'bold');
     text('E C H O   T H I E F', VIEW_W / 2, 225, 18, COLORS.player, 'center', 0.8);
     text('보려면 소리를 내야 한다. 소리를 내면 들킨다.', VIEW_W / 2, 285, 18, [200, 210, 220], 'center', 0.85);
-    text('이동 WASD · 살금살금 Shift · 박수 Space · 돌 던지기 클릭 · 헤드폰 권장', VIEW_W / 2, 325, 14, [170, 180, 190], 'center', 0.75);
+    text(S.isTouch ? '왼쪽 드래그 이동(살짝=살금살금) · 박수 버튼 · 돌 버튼 후 탭 · 헤드폰 권장' : '이동 WASD · 살금살금 Shift · 박수 Space · 돌 던지기 클릭 · 헤드폰 권장', VIEW_W / 2, 325, 14, [170, 180, 190], 'center', 0.75);
     const n = window.LEVELS.length;
     for (let i = 0; i < n; i++) {
       const b = levelButtonRect(i, n);
@@ -1752,13 +2122,20 @@
       if (open) text('★'.repeat(st) + '☆'.repeat(3 - st), b.x + b.w / 2, b.y + 50, 11, COLORS.treasure, 'center', 0.85);
     }
     const blink = 0.5 + 0.5 * Math.sin(performance.now() / 300);
-    text('Enter로 시작 · 숫자키/클릭으로 레벨 선택', VIEW_W / 2, 510, 15, COLORS.player, 'center', 0.4 + blink * 0.5);
+    text(S.isTouch ? '탭으로 레벨 선택 · 가로 화면 권장' : 'Enter로 시작 · 숫자키/클릭으로 레벨 선택 · O 설정', VIEW_W / 2, 510, 15, COLORS.player, 'center', 0.4 + blink * 0.5);
+    if (SETTINGS.hard) text('하드 모드', VIEW_W / 2, 540, 13, COLORS.guard, 'center', 0.8, 'bold');
+    if (!S.isTouch) {
+      const b = settingsButtonRect();
+      g.strokeStyle = 'rgba(180,190,200,0.4)';
+      g.strokeRect(b.x, b.y, b.w, b.h);
+      text('설정', b.x + b.w / 2, b.y + b.h / 2, 13, [190, 200, 210], 'center', 0.8);
+    }
   }
 
   // ---------- 메인 루프 ----------
   let last = performance.now();
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(0.05, (now - last) / 1000) * SETTINGS.speed;
     last = now;
     update(dt);
     render();
