@@ -888,8 +888,10 @@
     S.daily.trial = trial && !allCleared();
     S.daily.live = key === today && !S.daily.trial; // 오늘 의뢰만 기록·연속 기록에 남는다 (지난 날짜는 연습)
     S.daily.friend = S.friendGhost && S.friendGhost.key === key ? S.friendGhost : null;
+    const hadFriend = !!S.daily.friend;
     startLevel(S.daily.level);
-    if (S.daily.trial && !S.daily.friend && S.daily.level >= S.progress.unlocked) flash(tr('아직 열지 않은 레벨의 체험 — 조금 어려울 수 있어요', "A level you haven't reached yet — it may be tough"));
+    const friendFailed = hadFriend && !S.daily.friend; // 경로 검증 실패 알림이 우선
+    if (S.daily.trial && !friendFailed && S.daily.level >= S.progress.unlocked) flash(tr('아직 열지 않은 레벨의 체험 — 조금 어려울 수 있어요', "A level you haven't reached yet — it may be tough"), 6);
     if (S.friendGhost && asked !== key) flash(tr('링크의 의뢰를 열 수 없어 오늘 의뢰로 엽니다', "Couldn't open that heist — opening today's"));
   }
   // 체험을 마친 사람을 1레벨로 이어 준다
@@ -897,6 +899,7 @@
   function trialResume() { return Math.min(S.progress.unlocked, window.LEVELS.length); }
   function trialNextLabel(key) {
     const n = trialResume();
+    if (S.daily && n - 1 === S.daily.level) return key ? tr('Enter: 정식 도전', 'Enter: play it for real') : tr('정식 도전 ▸', 'Play for real ▸'); // 방금 체험한 레벨이 곧 이어 할 레벨
     if (key) return n > 1 ? tr(`Enter: ${n}레벨 이어서`, `Enter: continue level ${n}`) : tr('Enter: 1레벨부터 배우기', 'Enter: learn from level 1');
     return n > 1 ? tr('이어서 하기 ▸', 'Continue ▸') : tr('처음부터 배우기 ▸', 'Learn from Lv 1 ▸');
   }
@@ -1105,7 +1108,7 @@
     return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, d, a };
   }
 
-  function flash(m) { S.msg = m; S.msgT = 2.2; }
+  function flash(m, t = 2.2) { S.msg = m; S.msgT = t; }
 
   // ---------- 업데이트 ----------
   function updatePlayer(dt) {
@@ -1731,7 +1734,7 @@
         if (S.ghost.length > 60) S.ghost.shift();
       }
       // 이번 판의 경로: 레벨 시간 기준 0.1초 칸에 기록 (체크포인트 재시도 시 그 시점부터 이어서)
-      const ri = Math.floor(S.levelTime * 10);
+      const ri = Math.max(0, Math.floor(S.levelTime * 10));
       if (S.runPath.length > ri) S.runPath.length = ri;
       while (S.runPath.length <= ri && S.runPath.length < 6000) S.runPath.push([Math.round(S.player.x), Math.round(S.player.y)]);
     } else if (S.screen === 'caught') {
@@ -2726,7 +2729,7 @@
   let last = performance.now();
   const isPortrait = () => S.isTouch && window.innerHeight > window.innerWidth * 1.1;
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000) * SETTINGS.speed;
+    const dt = clamp((now - last) / 1000, 0, 0.05) * SETTINGS.speed; // 첫 프레임의 시각이 시작 시각보다 이를 수 있다
     last = now;
     // 세로 화면에서는 게임을 멈춘다
     if (isPortrait()) { if (S.screen === 'play') setScreen('paused'); S.touchMove = null; S.joyId = null; }
@@ -2747,12 +2750,12 @@
       if (hs.has('n')) { S.friendGhost.noise = parseInt(hs.get('n'), 10) || 0; S.friendGhost.stars = clamp(parseInt(hs.get('s'), 10) || 0, 0, 3); }
     }
   }
-  if (qs.has('daily') && (allCleared() || S.friendGhost)) startDaily(/^\d{8}$/.test(qs.get('daily')) ? qs.get('daily') : localDateKey(), !!S.friendGhost);
+  if (qs.has('daily')) startDaily(/^\d{8}$/.test(qs.get('daily')) ? qs.get('daily') : localDateKey(), !allCleared()); // 엔딩 전이면 링크도 체험으로
   else if (qs.has('level')) {
     const want = clamp(parseInt(qs.get('level'), 10) - 1 || 0, 0, window.LEVELS.length - 1);
     const n = Math.min(want, trialResume() - 1); // 공유 링크로 잠긴 레벨을 건너뛰지 않는다
     startLevel(n, qs.has('play'));
-    if (n < want) flash(tr(`${want + 1}레벨은 아직 잠겨 있어요 — ${n + 1}레벨부터`, `Level ${want + 1} is still locked — starting at level ${n + 1}`));
+    if (n < want) flash(tr(`${want + 1}레벨은 아직 잠겨 있어요 — ${n + 1}레벨부터`, `Level ${want + 1} is still locked — starting at level ${n + 1}`), 6);
   }
 
   window.GAME = { S, TUNING, packPath, unpackPath, startDaily, dailyFor, dailyNumber, startLevel, retry, clap, throwStone, keys, update, render, findPath, castRay, setScreen };
