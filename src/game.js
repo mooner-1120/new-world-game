@@ -74,6 +74,13 @@
   // 한국어/영어: tr(한국어, 영어)
   function tr(ko, en) { return SETTINGS.lang === 'en' ? en : ko; }
   function lvName(L) { return SETTINGS.lang === 'en' && L.nameEn ? L.nameEn : L.name; }
+  // 터치 기기에서는 키보드·마우스 표현을 터치 표현으로 바꾼다
+  function hintFor(L) {
+    const h = lvHint(L);
+    if (!S.isTouch) return h;
+    return h.replace('Space로', '박수 버튼으로').replace('Shift로', '조이스틱을 살짝 기울여').replace('클릭해서', '돌 버튼을 누르고 탭해서').replace('마우스로 겨눈', '탭해서 겨눈')
+      .replace('Press Space', 'Press the clap button').replace('hold Shift', 'tilt the joystick slightly').replace('Click to throw', 'Use the stone button to throw').replace('you aim at with the mouse', 'you tap to aim at');
+  }
   function lvHint(L) { return SETTINGS.lang === 'en' && L.hintEn ? L.hintEn : L.hint; }
   document.documentElement.lang = SETTINGS.lang;
   function saveSettings() {
@@ -1403,6 +1410,9 @@
     } else if (k === 'alarm') {
       reason = tr('경보를 듣고 몰려온 경비원에게 발견됐습니다.', 'A guard drawn by the alarm found you.');
       tip = tr('경보 중에는 경비원이 5초마다 당신 위치로 모입니다. 멈추지 말고 출구로, 막히면 커튼 뒤로.', 'During the alarm guards converge on you every 5 s. Keep moving to the exit; if blocked, hide in a curtain.');
+    } else if (k === 'shout') {
+      reason = tr('동료의 외침을 듣고 달려온 경비원에게 발견됐습니다.', "A guard came running at his partner's shout and found you.");
+      tip = tr('한 명에게 들키면 동료가 몰려옵니다. 시야를 끊고 커튼 뒤에 숨으세요.', 'One guard spotting you calls the others. Break sight and hide in a curtain.');
     } else if (k && k !== 'sight' && SOUND_NAME[k]) {
       reason = tr(`경비원이 당신의 ${SOUND_NAME[k]}를 듣고 다가와 발견했습니다.`, `A guard heard your ${SOUND_NAME[k]}, came over and found you.`);
       tip = {
@@ -2002,8 +2012,8 @@
     text(`${S.levelTime.toFixed(1)}s`, VIEW_W - 14, 17, 15, [200, 220, 230], 'right', 0.8);
     if (Sfx.muted) text('🔇', VIEW_W - 70, 17, 13, [200, 200, 200], 'right', 0.6);
     if (p.hidden) text(tr('커튼 뒤에 숨음', 'Hidden in curtain'), VIEW_W / 2, VIEW_H - 24, 14, COLORS.curtain, 'center', 0.8);
-    else if (p.sneaking) text(p.moving ? tr('살금살금', 'Sneaking') : tr('숨 고르기', 'Holding breath'), VIEW_W / 2, VIEW_H - 24, 14, COLORS.player, 'center', 0.6);
-    if (S.bell) {
+    else if (p.sneaking) text(p.moving ? tr('살금살금', 'Sneaking') : tr('숨 고르기', 'Listening'), VIEW_W / 2, VIEW_H - 24, 14, COLORS.player, 'center', 0.6);
+    if (S.bell && S.screen === 'play') {
       const k = 1 - S.bell.t / S.bell.every;
       const masked = S.maskT > 0;
       const bw = text(masked ? tr('종소리 — 지금은 들리지 않는다!', 'Bell — you cannot be heard now!') : tr('종', 'Bell'), 14, HUD_H + 18, 13, COLORS.bell, 'left', masked ? 1 : 0.7, masked ? 'bold' : '');
@@ -2036,7 +2046,7 @@
     if (S.isTouch && S.screen === 'play') renderTouchControls();
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, HUD_H + 34, 19, [255, 255, 255], 'center', Math.min(1, S.msgT));
     if (S.screen === 'play' && S.levelTime < 9 && L.hint && !(S.levelIndex === 0 && S.tip && S.time - S.tip.t < 6)) {
-      text(S.isTouch ? lvHint(L).replace('Space로', '박수 버튼으로').replace('Shift로', '조이스틱을 살짝 기울여').replace('클릭해서', '돌 버튼을 누르고 탭해서').replace('Press Space', 'Press the clap button').replace('hold Shift', 'tilt the joystick slightly').replace('Click to throw', 'Use the stone button to throw') : lvHint(L), VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85);
+      text(hintFor(L), VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85, '', S.isTouch ? VIEW_W - 320 : VIEW_W - 30);
     }
     if (S.screen === 'play' && !S.isTouch) text(tr('Esc 메뉴·설정 · R 재시작 · M 소리', 'Esc menu · R restart · M mute'), VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
   }
@@ -2044,14 +2054,19 @@
   function renderCaptions() {
     if (!SETTINGS.captions) return;
     const list = Object.values(S.captions).filter((c) => S.time - c.t < 1.8).sort((a, b) => b.t - a.t).slice(0, 4);
+    // 플레이어가 왼쪽 위 자막 영역에 있으면 자막을 오른쪽 위로 옮긴다
+    const psx = (S.player.x - S.cam.x) * ZOOM, psy = (S.player.y - S.cam.y) * ZOOM + HUD_H;
+    const right = psx < 300 && psy < HUD_H + 150;
+    const y0 = HUD_H + (S.bell && !right ? 44 : 20) + (right && S.isTouch ? 80 : 0);
     list.forEach((c, i) => {
       const a = Math.min(1, (1.8 - (S.time - c.t)) / 0.6);
-      const y = HUD_H + (S.bell ? 44 : 20) + i * 20;
+      const y = y0 + i * 20;
       g.font = '13px "Noto Sans KR", system-ui, sans-serif';
       const w = g.measureText(c.text).width + 14;
       g.fillStyle = `rgba(0,0,0,${0.6 * a})`;
-      g.fillRect(10, y - 9, w, 18);
-      text(c.text, 17, y, 13, c.danger ? [255, 150, 140] : [220, 230, 235], 'left', a);
+      const x = right ? VIEW_W - 10 - w : 10;
+      g.fillRect(x, y - 9, w, 18);
+      text(c.text, x + 7, y, 13, c.danger ? [255, 150, 140] : [220, 230, 235], 'left', a);
     });
   }
 
@@ -2139,7 +2154,7 @@
     const L = S.level;
     text(`LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, COLORS.player, 'center', 0.8);
     text(lvName(L), VIEW_W / 2, VIEW_H / 2 - 35, 36, [255, 255, 255], 'center', 1, 'bold');
-    text(L.hint, VIEW_W / 2, VIEW_H / 2 + 12, 17, [210, 220, 230], 'center', 0.9);
+    text(hintFor(L), VIEW_W / 2, VIEW_H / 2 + 12, 17, [210, 220, 230], 'center', 0.9);
     if (S.levelIndex > 0) text(tr(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, `Noise ≤ ${S.noisePar} · never get spotted`), VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
     const blink = 0.5 + 0.5 * Math.sin(S.time * 4);
     text(S.isTouch ? tr('탭해서 시작', 'Tap to start') : tr('Enter 또는 클릭으로 시작', 'Enter or click to start'), VIEW_W / 2, VIEW_H / 2 + 80, 15, COLORS.player, 'center', 0.5 + blink * 0.5);
@@ -2212,7 +2227,7 @@
     ];
     rows.forEach(([s, ok], i) => text(s, VIEW_W / 2 - 110 + i * 0, VIEW_H / 2 + 2 + i * 24, 15, ok ? COLORS.exit : [150, 150, 150], 'left', ok ? 1 : 0.7));
     if (st.masked) text(tr(`종소리에 묻힌 소음 ${Math.round(st.masked)} (집계 제외)`, `Noise masked by the bell ${Math.round(st.masked)} (not counted)`), VIEW_W / 2, VIEW_H / 2 + 68, 12, COLORS.bell, 'center', 0.7);
-    text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}${st.newBest ? ' · quietest yet!' : ''}`), VIEW_W / 2, VIEW_H / 2 + 85, 14, [200, 200, 200], 'center', 0.8);
+    text(tr(`시간 ${st.time.toFixed(1)}초 · 박수 ${st.claps}회 · 돌 ${st.stonesThrown}개 · 재시작 ${st.retries || 0}회${st.newBest ? ' · 최저 소음 기록!' : ''}`, `Time ${st.time.toFixed(1)}s · claps ${st.claps} · stones ${st.stonesThrown} · retries ${st.retries || 0}${st.newBest ? ' · quietest yet!' : ''}`), VIEW_W / 2, VIEW_H / 2 + (st.masked ? 90 : 85), 14, [200, 200, 200], 'center', 0.8);
     const last = S.levelIndex + 1 >= window.LEVELS.length;
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, VIEW_H / 2 + (S.isTouch ? 164 : 142), 13, [255, 255, 255], 'center', Math.min(1, S.msgT));
     if (!S.isTouch) text(last ? tr('Enter: 엔딩    R: 다시    C: 결과 복사', 'Enter: ending    R: replay    C: copy result') : tr('Enter: 다음 레벨    R: 다시    C: 결과 복사    Esc: 타이틀', 'Enter: next level    R: replay    C: copy result    Esc: title'), VIEW_W / 2, VIEW_H / 2 + 118, 15, COLORS.player, 'center', inputReady() ? 0.85 : 0.3);
@@ -2352,7 +2367,7 @@
     if (S.lastChallenge != null) text(tr(`도전 「세 번의 박수」 완주 — 박수 ${S.lastChallenge}회 · ${challengeTier(S.lastChallenge)}등급${S.lastChallenge > 9 ? ` (다음 등급: ${S.lastChallenge > 14 ? '14회 이하 은' : '9회 이하 금'})` : ' — 최고 등급!'}`, `Challenge "Three Claps" complete — ${S.lastChallenge} claps · ${challengeTier(S.lastChallenge)}${S.lastChallenge > 9 ? ` (next: ${S.lastChallenge > 14 ? 'Silver at ≤14' : 'Gold at ≤9'})` : ' — top tier!'}`), VIEW_W / 2, 458, 15, COLORS.treasure, 'center', st, 'bold');
     text(tr(`별 ${total} / ${n * 3}   ·   발각 없이 턴 금고 ${clean} / ${n}   ·   최단 기록 합계 ${time.toFixed(1)}초`, `Stars ${total} / ${n * 3}   ·   unseen heists ${clean} / ${n}   ·   best times total ${time.toFixed(1)}s`), VIEW_W / 2, 400, 16, COLORS.treasure, 'center', st);
     text(total >= n * 3 ? tr('완벽한 도둑. 하드 모드에 도전해 보세요 (설정).', 'A perfect thief. Try hard mode (settings).') : tr('하드 모드가 열렸습니다 (설정). 별이 부족한 레벨은 더 조용히 다시 도전해 보세요.', 'Hard mode unlocked (settings). Replay levels more quietly for missing stars.'), VIEW_W / 2, 430, 14, [190, 200, 210], 'center', st);
-    text(tr('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', 'Echo Thief · design & code Claude · critique Claude critic agent · sound synthesized live with WebAudio'), VIEW_W / 2, 490, 12, [150, 160, 170], 'center', st * 0.8);
+    text(tr('메아리 도둑 · 기획과 개발 Claude · 평론 Claude 평론가 에이전트 · 사운드 WebAudio 실시간 합성', 'Echo Thief · design & code by Claude · critique by a Claude critic agent · sound synthesized live with WebAudio'), VIEW_W / 2, 490, 12, [150, 160, 170], 'center', st * 0.8);
     text(S.isTouch ? tr('탭: 타이틀로', 'Tap: title') : tr('Enter: 타이틀로', 'Enter: title'), VIEW_W / 2, 540, 15, COLORS.player, 'center', st * 0.9);
   }
 
@@ -2376,7 +2391,7 @@
     renderTitleRings();
     text(tr('메아리 도둑', 'ECHO THIEF'), VIEW_W / 2, 165, 72, [255, 255, 255], 'center', 1, 'bold');
     text(tr('E C H O   T H I E F', '메 아 리   도 둑'), VIEW_W / 2, 225, 18, COLORS.player, 'center', 0.8);
-    text(tr('보려면 소리를 내야 한다. 소리를 내면 들킨다.', 'To see, you must make a sound. Make a sound, and you will be heard.'), VIEW_W / 2, 285, 18, [200, 210, 220], 'center', 0.85);
+    text(tr('보려면 소리를 내야 한다. 소리를 내면 들킨다.', 'To see, make a sound. Make a sound, and be heard.'), VIEW_W / 2, 285, 18, [200, 210, 220], 'center', 0.85);
     text(S.isTouch ? tr('왼쪽 드래그 이동(살짝=살금살금) · 박수 버튼 · 돌 버튼 후 탭 · 헤드폰 권장', 'Drag left to move (gently = sneak) · clap button · stone button then tap · headphones recommended') : tr('이동 WASD · 살금살금 Shift · 박수 Space · 돌 던지기 클릭 · 헤드폰 권장', 'Move WASD · sneak Shift · clap Space · throw stone click · headphones recommended'), VIEW_W / 2, 325, 14, [170, 180, 190], 'center', 0.75);
     const n = window.LEVELS.length;
     for (let i = 0; i < n; i++) {
@@ -2402,7 +2417,7 @@
       g.lineWidth = 1.5;
       g.strokeRect(cb.x, cb.y, cb.w, cb.h);
       const best = S.progress.challengeBest;
-      text(ok ? `${tr('도전: 세 번의 박수', 'Challenge: Three Claps')}${best != null ? ` · ${challengeTier(best)} (${best}${tr('회', '')})` : tr(' · 동21 은14 금9', ' · B21 S14 G9')}${S.isTouch ? '' : ' (C)'}` : tr('도전: 세 번의 박수 · 엔딩 후 열림', 'Challenge: Three Claps · unlocks after ending'), cb.x + cb.w / 2, cb.y + cb.h / 2, 13, ok ? COLORS.treasure : [130, 130, 130], 'center', 0.9, '', cb.w - 12);
+      text(ok ? `${tr('도전: 세 번의 박수', 'Challenge: Three Claps')}${best != null ? ` · ${challengeTier(best)} (${best}${tr('회', '')})` : tr(' · 동21 은14 금9', ' · Bronze 21 · Silver 14 · Gold 9')}${S.isTouch ? '' : ' (C)'}` : tr('도전: 세 번의 박수 · 엔딩 후 열림', 'Challenge: Three Claps · unlocks after ending'), cb.x + cb.w / 2, cb.y + cb.h / 2, 13, ok ? COLORS.treasure : [130, 130, 130], 'center', 0.9, '', cb.w - 12);
     }
     if (SETTINGS.hard) text(tr('하드 모드', 'HARD MODE'), VIEW_W / 2, 580, 13, COLORS.guard, 'center', 0.8, 'bold');
     if (S.msgT > 0) text(S.msg, VIEW_W / 2, 470, 14, [255, 255, 255], 'center', Math.min(1, S.msgT));
