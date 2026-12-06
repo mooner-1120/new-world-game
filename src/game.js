@@ -86,14 +86,15 @@
   function saveSettings() {
     try { localStorage.setItem('echoThief.settings', JSON.stringify(SETTINGS)); } catch (e) { /* 무시 */ }
   }
+  // 오늘의 의뢰는 모두에게 같은 난이도: 하드 모드를 무시한다
+  function hardNow() { return SETTINGS.hard && !S.daily; }
   function applyDifficulty() {
-    const h = SETTINGS.hard;
+    const h = hardNow();
     TUNING.visionRange = BASE.visionRange * (h ? 1.25 : 1);
     TUNING.guardSpeed = BASE.guardSpeed * (h ? 1.15 : 1);
     TUNING.guardAlertSpeed = BASE.guardAlertSpeed * (h ? 1.15 : 1);
     TUNING.guardChaseSpeed = BASE.guardChaseSpeed * (h ? 1.1 : 1);
   }
-  applyDifficulty();
   const contrast = () => (SETTINGS.contrast ? 1.7 : 1);
 
   // ---------- 유틸 ----------
@@ -238,7 +239,7 @@
 
   function setScreen(s) {
     if (s === 'title' || s === 'end') Sfx.stopAmbience();
-    if (s === 'title') { S.challenge = null; S.daily = null; }
+    if (s === 'title') { S.challenge = null; S.daily = null; S.msgT = 0; applyDifficulty(); }
     if (s === 'paused' || s === 'settings') S.menuIndex = 0;
     S.screen = s;
     S.screenT = 0;
@@ -540,7 +541,8 @@
     const a = Math.atan2(y - p.y, x - p.x);
     const arrow = d < 40 ? '•' : ARROWS[(Math.round(a / (Math.PI / 4)) + 8) % 8];
     const near = d < 120 ? tr('아주 가까이', 'very close') : d < 280 ? tr('가까이', 'near') : tr('멀리', 'far');
-    S.captions[key] = { text: `${arrow} ${label} · ${near}`, t: S.time, danger: key[0] === 'g' || key === 'alarm' || key === 'shout' };
+    const ears = S.daily && S.daily.mods.includes('ears'); // 귀로만: 무슨 소리인지만, 방향·거리는 숨김
+    S.captions[key] = { text: ears ? label : `${arrow} ${label} · ${near}`, t: S.time, danger: key[0] === 'g' || key === 'alarm' || key === 'shout' };
   }
 
   function markGravel(x, y, radius) {
@@ -772,10 +774,10 @@
   const DAILY_MODS = {
     nostones: { ko: '돌 없음', en: 'No stones', skip: ['echo1', 'behind', 'stone', 'vault', 'gallery'] },
     morestones: { ko: '돌 +2', en: '+2 stones', skip: [] },
-    claps: { ko: '박수 6회', en: '6 claps', skip: ['cathedral', 'blind'] },
+    claps: { ko: '박수 3회', en: '3 claps', skip: ['cathedral', 'blind'] },
     fast: { ko: '빠른 경비원', en: 'Fast guards', skip: ['echo1'] },
     eagle: { ko: '매의 눈', en: 'Eagle eyes', skip: ['echo1'] },
-    ears: { ko: '귀로만 (자막 없음)', en: 'Ears only (no captions)', skip: [] },
+    ears: { ko: '귀로만 (방향 표시 없음)', en: 'Ears only (no direction hints)', skip: [] },
     fade: { ko: '흐려지는 기억', en: 'Fading memory', skip: [] },
     quiet: { ko: '소음 목표 -20%', en: 'Noise target -20%', skip: [] },
     fastbell: { ko: '종 두 배', en: 'Double bell', only: ['belltower'] },
@@ -783,14 +785,21 @@
   const DAILY_CLASH = [['nostones', 'morestones'], ['claps', 'nostones']];
   function localDateKey(d = new Date()) { return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; }
   function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function shiftDate(key, n) { const d = new Date(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6)); d.setDate(d.getDate() + n); return localDateKey(d); }
+  function dailySeed(key) { let h = 2166136261; for (const c of 'echo-thief-' + key) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h; }
+  function dailyLevelRaw(key, rnd = mulberry32(dailySeed(key))) { return 1 + Math.floor(rnd() * (window.LEVELS.length - 1)); } // 튜토리얼인 1레벨은 제외
+  // 회차 번호: 첫 의뢰(2026-12-06)가 #1
+  function dailyNumber(key) { return Math.round((new Date(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6)) - new Date(2026, 11, 6)) / 864e5) + 1; }
   function dailyFor(key) {
-    let h = 2166136261;
-    for (const c of 'echo-thief-' + key) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    const h = dailySeed(key);
     const rnd = mulberry32(h);
-    const level = 1 + Math.floor(rnd() * (window.LEVELS.length - 1)); // 튜토리얼인 1레벨은 제외
+    let level = dailyLevelRaw(key, rnd);
+    if (level === dailyLevelRaw(shiftDate(key, -1))) level = 1 + ((level - 1 + 1 + Math.floor(rnd() * (window.LEVELS.length - 2))) % (window.LEVELS.length - 1)); // 전날과 같은 레벨은 피한다
     const id = window.LEVELS[level].id;
     const pool = Object.keys(DAILY_MODS).filter((k) => { const m = DAILY_MODS[k]; return m.only ? m.only.includes(id) : !m.skip.includes(id); });
     const mods = [];
+    const own = pool.filter((k) => DAILY_MODS[k].only); // 레벨 전용 규칙은 반드시 넣는다
+    for (const k of own) { mods.push(k); pool.splice(pool.indexOf(k), 1); }
     while (mods.length < 2 && pool.length) {
       const k = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
       if (mods.some((m) => DAILY_CLASH.some((c) => c.includes(m) && c.includes(k)))) continue;
@@ -809,8 +818,12 @@
   }
   function startDaily(key = localDateKey()) {
     if (!allCleared()) { flash(tr('엔딩을 본 뒤 열립니다', 'Unlocks after the ending')); return; }
+    const today = localDateKey();
+    if (key > today) key = today; // 미래 의뢰는 열 수 없다
+    if (key < '20261206') key = '20261206'; // 첫 의뢰(#1) 이전 날짜도 없다
     S.challenge = null;
     S.daily = dailyFor(key);
+    S.daily.live = key === today; // 오늘 의뢰만 기록·연속 기록에 남는다 (지난 날짜는 연습)
     startLevel(S.daily.level);
   }
   // 레벨을 불러올 때마다 변형 규칙을 적용한다
@@ -856,7 +869,7 @@
 
   function startLevel(i, skipIntro = false) {
     loadLevel(i);
-    S.dailyClaps = S.daily && S.daily.mods.includes('claps') ? { left: 6, used: 0, max: 6 } : null;
+    S.dailyClaps = S.daily && S.daily.mods.includes('claps') ? { left: 3, used: 0, max: 3 } : null;
     Sfx.ambience(window.LEVELS[i].ambience || 'hall');
     S.checkpoint = null;
     setScreen(skipIntro ? 'play' : 'intro');
@@ -1162,7 +1175,7 @@
     const p = S.player;
     gd.clapT -= S.lastDt;
     if (gd.clapT <= 0) {
-      gd.clapT = gd.state === 'chase' ? 1.3 : SETTINGS.hard ? 2.4 : 3.2;
+      gd.clapT = gd.state === 'chase' ? 1.3 : hardNow() ? 2.4 : 3.2;
       emitPulse(gd.x, gd.y, TUNING.blindR, 'guard', { fade: 1.8, ringAlpha: 0.95, ringWidth: 3, wallAlpha: 0.8, remember: true, reveals: true, cue: 1200 });
       gd.echo = { t0: S.time, prevR: 0 };
       const v = volFor(gd.x, gd.y);
@@ -1506,11 +1519,14 @@
   function copyResult() {
     const st = S.stats;
     if (S.daily) {
-      const d = S.daily, md = `${+d.key.slice(4, 6)}/${+d.key.slice(6)}`;
+      const d = S.daily, md = `${+d.key.slice(4, 6)}/${+d.key.slice(6)}`, no = dailyNumber(d.key);
       const stars = '★'.repeat(st.stars) + '☆'.repeat(3 - st.stars);
+      const streak = d.live ? dailyStreak() : 0;
+      const cl = S.dailyClaps ? ` · ${tr('박수', 'claps')} ${S.dailyClaps.used}/${S.dailyClaps.max}` : '';
+      const url = /^https?:/.test(location.protocol) ? `\n${location.origin}${location.pathname}?daily=${d.key}` : '';
       const m = SETTINGS.lang === 'en'
-        ? `Echo Thief · Daily Heist ${md} ${stars} ${lvName(S.level)} [${dailyLabel(d)}] noise ${Math.round(st.noise)} · ${st.time.toFixed(1)}s · spotted ${st.spotted}`
-        : `메아리 도둑 · 오늘의 의뢰 ${md} ${stars} ${S.level.name} [${dailyLabel(d)}] 소음 ${Math.round(st.noise)} · ${st.time.toFixed(1)}초 · 발각 ${st.spotted}`;
+        ? `Echo Thief · Daily Heist #${no} (${md})${d.live ? '' : ' practice'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${lvName(S.level)} [${dailyLabel(d)}]\nnoise ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}s · spotted ${st.spotted}${cl}${url}`
+        : `메아리 도둑 · 오늘의 의뢰 #${no} (${md})${d.live ? '' : ' 연습'} ${stars}${streak > 1 ? ` 🔥${streak}` : ''}\n${S.level.name} [${dailyLabel(d)}]\n소음 ${Math.round(st.noise)}/${S.noisePar} · ${st.time.toFixed(1)}초 · 발각 ${st.spotted}${cl}${url}`;
       try { navigator.clipboard.writeText(m).then(() => flash(tr('결과를 복사했습니다', 'Result copied')), () => flash(tr('복사할 수 없습니다', 'Could not copy'))); } catch (e) { flash(tr('복사할 수 없습니다', 'Could not copy')); }
       return;
     }
@@ -1538,6 +1554,7 @@
     if (st.noise <= S.noisePar) stars++;
     st.stars = stars;
     st.time = S.levelTime;
+    if (S.daily && !S.daily.live) { st.newBest = false; return; }
     if (S.daily) {
       const rec = (S.progress.daily = S.progress.daily || {});
       const prev = rec[S.daily.key];
@@ -1588,7 +1605,7 @@
     S.shake = Math.max(0, S.shake - dt * 20);
     if (S.screen === 'play') {
       if (S.slowT > 0) { S.slowT -= dt; dt *= 0.35; }
-      if (SETTINGS.hard || (S.daily && S.daily.mods.includes('fade'))) for (let i = 0; i < S.known.length; i++) if (S.known[i] > 0) S.known[i] = Math.max(0, S.known[i] - dt * 0.07);
+      if (hardNow() || (S.daily && S.daily.mods.includes('fade'))) for (let i = 0; i < S.known.length; i++) if (S.known[i] > 0) S.known[i] = Math.max(0, S.known[i] - dt * 0.07);
       S.levelTime += dt;
       S.clapCd = Math.max(0, S.clapCd - dt);
       updatePlayer(dt);
@@ -2141,11 +2158,12 @@
     if (S.screen === 'play' && S.levelTime < 9 && L.hint && !(S.levelIndex === 0 && S.tip && S.time - S.tip.t < 6)) {
       text(hintFor(L), VIEW_W / 2, VIEW_H - 50, 16, [220, 230, 240], 'center', Math.min(1, (9 - S.levelTime) / 1.5) * 0.85, '', S.isTouch ? VIEW_W - 320 : VIEW_W - 30);
     }
+    if (S.daily && (S.screen === 'play' || S.screen === 'paused')) text(`${tr('오늘의 의뢰', 'Daily')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' (연습)', ' (practice)')} · ${dailyLabel(S.daily)}`, 14, VIEW_H - 14, 12, COLORS.treasure, 'left', 0.6, '', S.isTouch ? 420 : 520);
     if (S.screen === 'play' && !S.isTouch) text(tr('Esc 메뉴·설정 · R 재시작 · M 소리', 'Esc menu · R restart · M mute'), VIEW_W - 14, VIEW_H - 14, 12, [150, 160, 170], 'right', 0.45);
   }
 
   function renderCaptions() {
-    if (!SETTINGS.captions || (S.daily && S.daily.mods.includes('ears'))) return;
+    if (!SETTINGS.captions) return;
     const list = Object.values(S.captions).filter((c) => S.time - c.t < 1.8).sort((a, b) => b.t - a.t).slice(0, 4);
     // 플레이어가 왼쪽 위 자막 영역에 있으면 자막을 오른쪽 위로 옮긴다
     const psx = (S.player.x - S.cam.x) * ZOOM, psy = (S.player.y - S.cam.y) * ZOOM + HUD_H;
@@ -2208,6 +2226,7 @@
   }
 
   function renderCues() {
+    if (S.daily && S.daily.mods.includes('ears')) return;
     const cx = VIEW_W / 2, cy = (VIEW_H + HUD_H) / 2;
     for (const c of S.cues) {
       const a = 1 - (S.time - c.t) / 1;
@@ -2247,7 +2266,7 @@
   function renderIntro() {
     panel(230);
     const L = S.level;
-    text(S.daily ? `${tr('오늘의 의뢰', 'DAILY HEIST')} · ${dailyLabel(S.daily)}` : `LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, S.daily ? COLORS.treasure : COLORS.player, 'center', 0.9);
+    text(S.daily ? `${tr('오늘의 의뢰', 'DAILY HEIST')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' · 연습', ' · PRACTICE')} · ${dailyLabel(S.daily)}` : `LEVEL ${S.levelIndex + 1}`, VIEW_W / 2, VIEW_H / 2 - 75, 16, S.daily ? COLORS.treasure : COLORS.player, 'center', 0.9);
     text(lvName(L), VIEW_W / 2, VIEW_H / 2 - 35, 36, [255, 255, 255], 'center', 1, 'bold');
     text(hintFor(L), VIEW_W / 2, VIEW_H / 2 + 12, 17, [210, 220, 230], 'center', 0.9);
     if (S.levelIndex > 0) text(tr(`소음 목표 ${S.noisePar} 이하 · 한 번도 발각되지 않기`, `Noise ≤ ${S.noisePar} · never get spotted`), VIEW_W / 2, VIEW_H / 2 + 42, 14, COLORS.treasure, 'center', 0.7);
@@ -2316,7 +2335,7 @@
     panel(S.isTouch ? 350 : 280);
     const st = S.stats;
     text(tr('탈출 성공!', 'Escaped!'), VIEW_W / 2, VIEW_H / 2 - 95, 40, COLORS.exit, 'center', 1, 'bold');
-    if (S.daily) text(`${tr('오늘의 의뢰', 'Daily Heist')} · ${dailyLabel(S.daily)}`, VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
+    if (S.daily) text(`${tr('오늘의 의뢰', 'Daily Heist')} #${dailyNumber(S.daily.key)}${S.daily.live ? '' : tr(' · 연습 (기록되지 않음)', ' · practice (not recorded)')} · ${dailyLabel(S.daily)}`, VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
     if (S.challenge) text(tr(`세 번의 박수 — 남은 박수 ${S.challenge.left} / ${TUNING.challengeClaps}`, `Three Claps — ${S.challenge.left} / ${TUNING.challengeClaps} claps left`), VIEW_W / 2, VIEW_H / 2 - 130, 14, COLORS.treasure, 'center', 0.9);
     let stars = '';
     for (let i = 0; i < 3; i++) stars += i < st.stars ? '★' : '☆';
@@ -2532,7 +2551,7 @@
       g.strokeRect(db.x, db.y, db.w, db.h);
       const md = `${+d.key.slice(4, 6)}/${+d.key.slice(6)}`;
       const label = ok
-        ? `${tr('오늘의 의뢰', 'Daily Heist')} ${md} · ${lvName(window.LEVELS[d.level])}${rec ? ' ' + '★'.repeat(rec.stars) : ''}${S.isTouch ? '' : ' (D)'}`
+        ? `${tr('오늘의 의뢰', 'Daily Heist')} #${dailyNumber(d.key)} · ${lvName(window.LEVELS[d.level])}${rec ? ' ' + '★'.repeat(rec.stars) : ''}${S.isTouch ? '' : ' (D)'}`
         : tr('오늘의 의뢰 · 엔딩 후 열림', 'Daily Heist · unlocks after ending');
       text(label, db.x + db.w / 2, db.y + db.h / 2, 13, ok ? COLORS.exit : [130, 130, 130], 'center', 0.9, '', db.w - 12);
       if (ok) text(dailyLabel(d) + (streak > 0 ? tr(` · 연속 ${streak}일`, ` · ${streak}-day streak`) : ''), db.x + db.w / 2, db.y + db.h + 12, 11, COLORS.exit, 'center', 0.75, '', db.w);
@@ -2567,7 +2586,7 @@
     startLevel(n, qs.has('play'));
   }
 
-  window.GAME = { S, TUNING, startDaily, dailyFor, startLevel, retry, clap, throwStone, keys, update, render, findPath, castRay, setScreen };
+  window.GAME = { S, TUNING, startDaily, dailyFor, dailyNumber, startLevel, retry, clap, throwStone, keys, update, render, findPath, castRay, setScreen };
 
   requestAnimationFrame(frame);
 })();
