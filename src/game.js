@@ -1095,6 +1095,26 @@
   }
 
   // 대리석 위의 박수: 겨눈 방향에서 가장 멀리 반사되는 벽 지점이 소리의 출처로 들린다
+  // 소리가 들리는 범위: 실선 = 시야가 트인 곳, 안쪽 점선 = 벽 너머(반경 절반).
+  // 지금 보이는 경비원 중 실제로 듣게 될 경비원에게는 붉은 고리 (hearSound와 같은 조건)
+  function drawHearRange(x, y, R, col) {
+    g.strokeStyle = rgba(col, 0.2);
+    g.lineWidth = 1;
+    g.beginPath(); g.arc(x, y, R, 0, Math.PI * 2); g.stroke();
+    g.setLineDash([2, 6]);
+    g.strokeStyle = rgba(col, 0.16);
+    g.beginPath(); g.arc(x, y, R * TUNING.occludedHearing, 0, Math.PI * 2); g.stroke();
+    g.setLineDash([]);
+    for (const gd of S.guards) {
+      if (seenAlpha(gd, 1.8) <= 0 && gd.state !== 'chase') continue;
+      const d = dist(x, y, gd.x, gd.y);
+      if (d > (lineOfSight(x, y, gd.x, gd.y) ? R : R * TUNING.occludedHearing)) continue;
+      g.strokeStyle = rgba(COLORS.guard, 0.85);
+      g.lineWidth = 2;
+      g.beginPath(); g.arc(gd.x, gd.y, GUARD_R + 7, 0, Math.PI * 2); g.stroke();
+    }
+  }
+
   function reverbTarget(x, y) {
     if (!S.level.reverb || tileAt(x, y) !== 4) return null;
     const w = toWorld(S.mouse);
@@ -1520,7 +1540,7 @@
 
   function startAlarm(restoring) {
     S.alarm = true;
-    S.alarmT = 0.5;
+    S.alarmT = 2.0; // 철문 소리와 열린 출구의 울림을 듣고 방향을 정할 시간
     Sfx.alarmLoop(true);
     if (!restoring && S.exits.length > 1) {
       const i = Math.floor(Math.random() * S.exits.length);
@@ -1571,6 +1591,10 @@
   function updateTips() {
     const p = S.player, tu = S.tutorial, li = S.levelIndex;
     const tile = tileAt(p.x, p.y);
+    if (S.level.alarm && !S.alarm) {
+      const left = S.treasures.filter((t) => !t.taken);
+      if (left.length === 1 && dist(p.x, p.y, left[0].x, left[0].y) < 110) showTip('lastvault', tr('마지막 보물입니다 — 들면 경보가 울리고 출구 하나가 봉쇄됩니다. 경비원이 멀어졌을 때 드세요.', 'Last treasure — taking it sounds the alarm and seals one exit. Take it when the guards are far away.'));
+    }
     if (li === 1 && S.levelTime > 5) showTip('facing', tr('붉은 발소리 고리에서 더 밝은 쪽이 경비원이 바라보는 방향입니다.', 'The brighter side of a red footstep ring is where that guard is facing.'));
     if (li === 0 || (S.daily && S.daily.trial && S.progress.unlocked <= 1)) { // 체험(처음 온 사람)에게도 첫 레벨의 안내를
       if (!tu.clapped && S.stats.claps > 0) { tu.clapped = true; S.tipsSeen.add('clap'); showTip('afterclap', S.isTouch ? tr('벽이 보였나요? 왼쪽을 끌어 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Drag on the left to move. Walls you have seen stay faintly remembered.') : tr('벽이 보였나요? WASD로 움직이세요. 한 번 본 벽은 희미하게 기억됩니다.', 'See the walls? Move with WASD. Walls you have seen stay faintly remembered.')); }
@@ -1587,7 +1611,7 @@
     if (S.guards.some((gd) => S.time - gd.seenT < 0.1)) showTip('cone', tr('붉은 부채꼴은 경비원의 시야입니다. 등 뒤는 안전하고, 가까우면 발소리를 듣습니다.', "The red cone is a guard's sight. Behind him is safe, but up close he hears footsteps."));
     if (tile === 2) showTip('gravel', tr('자갈: 살금살금 걸어도 시끄럽습니다.', 'Gravel: loud even when sneaking.'));
     if (tile === 3) showTip('curtain', tr('커튼 속: 경비원이 같은 칸에 들어오지 않는 한 보이지 않습니다.', 'Inside a curtain: invisible unless a guard steps into your tile.'));
-    if (tile === 4) showTip('marble', tr((S.isTouch ? '화면을 탭해 벽을 겨누고' : '마우스로 벽을 겨누고') + ' 박수 — 소리가 그 벽에서 난 것처럼 들립니다. 원 안의 경비원만 속습니다.', (S.isTouch ? 'Tap to aim at a wall' : 'Aim at a wall with the mouse') + ' and clap — it sounds as if it came from that wall. Only guards inside the circle are fooled.'));
+    if (tile === 4) showTip('marble', tr((S.isTouch ? '화면을 탭해 벽을 겨누고' : '마우스로 벽을 겨누고') + ' 박수 — 소리가 그 벽에서 난 것처럼 들립니다. 실선 원 안의 경비원이 속고, 벽 너머는 안쪽 점선 원까지만 닿습니다.', (S.isTouch ? 'Tap to aim at a wall' : 'Aim at a wall with the mouse') + ' and clap — it sounds as if it came from that wall. Guards inside the circle are fooled — through walls, only inside the inner dotted circle.'));
     if (S.bell && S.maskT > 0) showTip('mask', tr('종이 울리는 동안 당신의 발소리와 박수는 들리지 않습니다. 돌은 예외!', 'While the bell rings, your steps and claps go unheard. Stones are the exception!'));
     if (p.stones > 0 && S.levelIndex === 2) showTip('stone', S.isTouch ? tr('돌 버튼을 누른 뒤 원하는 곳을 탭하면 던집니다.', 'Press the stone button, then tap where to throw.') : tr('마우스 클릭으로 돌을 던집니다. 착지점 원을 확인하세요.', 'Click to throw a stone. Watch the landing circle.'));
   }
@@ -2225,11 +2249,8 @@
         g.moveTo(p.x, p.y);
         g.lineTo(tgt.x, tgt.y);
         g.stroke();
-        g.strokeStyle = rgba(COLORS.guard, 0.18);
-        g.beginPath();
-        g.arc(tgt.x, tgt.y, TUNING.clapR, 0, Math.PI * 2);
-        g.stroke();
         g.setLineDash([]);
+        drawHearRange(tgt.x, tgt.y, TUNING.clapR, COLORS.guard);
         g.strokeStyle = rgba(COLORS.marble, 0.7);
         g.beginPath();
         g.arc(tgt.x, tgt.y, 7, 0, Math.PI * 2);
@@ -2256,14 +2277,7 @@
       g.strokeStyle = rgba(COLORS.stone, 0.06);
       g.beginPath();
       g.arc(p.x, p.y, TUNING.stoneRange, 0, Math.PI * 2);
-      g.stroke();      if (ok) { // 돌 소리가 들리는 범위 (벽이 없을 때)
-        g.setLineDash([2, 8]);
-        g.strokeStyle = rgba(COLORS.stone, 0.18);
-        g.beginPath();
-        g.arc(land.x, land.y, TUNING.stoneR, 0, Math.PI * 2);
-        g.stroke();
-        g.setLineDash([]);
-      }
+      g.stroke();      if (ok) drawHearRange(land.x, land.y, TUNING.stoneR, COLORS.stone);
     }
   }
 
@@ -2699,7 +2713,7 @@
     const parts = Object.keys(sum).filter((k) => sum[k] >= 1).sort((a, b) => sum[b] - sum[a]).map((k) => `${tr(...(NAMES[k] || ['기타', 'other']))} ${Math.round(sum[k])}`);
     const over = Math.round(S.stats.noise - S.noisePar);
     const tail = over > 0 ? tr(` → 목표 초과 +${over} (박수 ${Math.ceil(over / TUNING.clapR)}번 분량)`, ` → over by ${over} (≈ ${Math.ceil(over / TUNING.clapR)} clap${Math.ceil(over / TUNING.clapR) > 1 ? 's' : ''})`) : tr(' → 목표 안', ' → within target');
-    text(tr(`소음 ${Math.round(S.stats.noise)} / 목표 ${S.noisePar} = `, `Noise ${Math.round(S.stats.noise)} / target ${S.noisePar} = `) + parts.join(' · ') + tail, VIEW_W / 2, VIEW_H - 46, 14, over <= 0 ? COLORS.exit : COLORS.guard, 'center', 0.95, '', VIEW_W - 20);
+    text(tr(`소음 ${Math.round(S.stats.noise)} / 목표 ${S.noisePar}`, `Noise ${Math.round(S.stats.noise)} / target ${S.noisePar}`) + (parts.length ? ' = ' + parts.join(' · ') : '') + tail, VIEW_W / 2, VIEW_H - 46, 14, over <= 0 ? COLORS.exit : COLORS.guard, 'center', 0.95, '', VIEW_W - 20);
     text(tr(`큰 소리 ${loud}번 · 경비원이 들은 소리 ${heard}번 · 들킨 곳 ${spots.length}번${spots.some((e) => e.rew) ? ` (흐린 !: 재시도로 되감긴 구간)` : ''}`, `Loud sounds ${loud} · heard by guards ${heard} · spotted ${spots.length}${spots.some((e) => e.rew) ? ' (faint !: rewound by a retry)' : ''}`), VIEW_W / 2, VIEW_H - 28, 13, [210, 220, 230], 'center', 0.85);
     text(tr(`청록: 들리지 않은 소리 · 붉은 ?: 경비원이 들은 소리 · !: 들킨 곳 · 미색: 종소리에 묻힘    ${S.isTouch ? '탭하여 닫기' : '아무 키나 눌러 닫기'}`, `Cyan: unheard · red ?: heard by a guard · !: spotted · cream: masked by the bell    ${S.isTouch ? 'tap to close' : 'press any key to close'}`), VIEW_W / 2, VIEW_H - 11, 12, [190, 200, 210], 'center', 0.85, '', VIEW_W - 20);
   }
