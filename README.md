@@ -5,6 +5,7 @@
 완전한 어둠 속에서 **내가 낸 소리가 닿는 곳만 보이는** 잠입 퍼즐 게임입니다.
 
 ## 실행
+- 온라인: https://mooner-1120.github.io/new-world-game/ (GitHub Pages)
 빌드 없이 `index.html`을 브라우저로 열면 됩니다.
 
 ## 조작

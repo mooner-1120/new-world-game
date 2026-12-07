@@ -3,7 +3,7 @@
 배포는 사용자 승인 후에 한다. 정적 파일이므로 저장소 루트를 그대로 올린다 (GitHub Pages / itch.io HTML5 / Netlify).
 
 ## 배포 직후 바꿀 것
-- [ ] `index.html`의 `og:image`, `twitter:image`를 절대 주소(`https://<배포 주소>/og.png`)로 바꾸고 `og:url` 추가 — 메신저 크롤러는 상대 경로를 무시하는 경우가 많다
+- [x] `og:image`, `twitter:image`를 절대 주소(https://mooner-1120.github.io/new-world-game/og.png)로, `og:url` 추가 (v0.27 배포 준비) — 메신저 크롤러는 상대 경로를 무시하는 경우가 많다
 
 ## https에서만 확인 가능한 것
 - [ ] 서비스 워커: 한 번 연 뒤 오프라인(비행기 모드)에서 다시 열림
